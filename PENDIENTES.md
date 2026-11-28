@@ -1,7 +1,7 @@
 # Pendientes de FreeSong
 
-Estado al 28 de noviembre de 2026. La versión 3.9.56 está desplegada y
-utilizable como beta. La [auditoría](docs/auditoria.md) contiene la nota,
+Estado al 28 de noviembre de 2026. La web y la PWA usan la versión 3.9.57
+y la descarga del IPA sigue en 3.9.56. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
 
@@ -14,9 +14,15 @@ decisiones y las comprobaciones de revisiones anteriores.
 - [ ] Probar el gesto de poner de siguiente cuando el bloque activo ya está
   preparado, tanto antes como después de publicar la transición. Verificar
   que siga sonando la pista actual y que la cola coincida con el resultado.
-- [ ] Medir 20 pistas variadas. Registrar disponibilidad, tiempo al primer
-  audio, duración, errores y recuperación. Comprobar el arranque en frío, la
-  cancelación de inicios y las dos sesiones simultáneas en Render.
+- [x] Medir 20 pistas variadas en Render y repetir los dos fallos. Registrar
+  disponibilidad, tiempo al primer segmento y duración. [Resultados](docs/fuentes-render-2026-11-28.md)
+- [x] Medir el arranque en frío del servicio de Render. Respondió en 16,63 s.
+  [Registro de arranque](docs/fuentes-render-2026-11-28.md#arranque-en-frío-y-diagnóstico-adicional)
+- [x] Añadir respaldos verificados para «Numb» y «Peligrosa» en la web y
+  el mezclador, y excluir Audius de la precarga de YouTube.
+- [ ] Repetir la muestra en otro horario y medir el primer segmento con
+  Render en reposo y las fuentes disponibles. Comprobar la cancelación de
+  inicios y las dos sesiones simultáneas en un entorno de prueba.
 - [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.56.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.

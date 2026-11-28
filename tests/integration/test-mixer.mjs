@@ -126,12 +126,32 @@ async function verifyMixerRelays() {
     assert.deepEqual(await resolveFrom(fallbackTrackId, sabr(), metadata(fallbackTrackId, usMedia), redirect(companion)),
       { issue: 'metadata_no_aac' });
     assert.equal(requests.length, 3);
+
+    const numbVideo = 'kXYiU_JCYtU';
+    const numbAlbum = 'u-IcadiJCrE';
+    const albumMedia = relay + '/videoplayback?dur=187.519&sig=test-only-album';
+    const unavailableVideo = () => Response.json({ videoId: numbVideo, adaptiveFormats: [] });
+    assert.deepEqual(await resolveFrom(numbVideo, metadata(numbVideo), audio()),
+      { kind: 'relay-eu', url: media, duration: 321.326 });
+    assert.deepEqual(requests.map(request => request.url), [
+      `${relay}/api/v1/videos/${numbVideo}?local=true`, media
+    ]);
+    assert.deepEqual(await resolveFrom(numbVideo, unavailableVideo(), unavailableVideo(), metadata(numbAlbum, albumMedia), audio()),
+      { kind: 'relay-eu', url: albumMedia, duration: 187.519, alternateId: numbAlbum, relayIssue: 'metadata_no_aac' });
+    assert.deepEqual(requests.map(request => request.url), [
+      `${relay}/api/v1/videos/${numbVideo}?local=true`,
+      `${usRelay}/api/v1/videos/${numbVideo}?local=true`,
+      `${relay}/api/v1/videos/${numbAlbum}?local=true`,
+      albumMedia
+    ]);
+    assert.deepEqual(await resolveFrom(numbVideo, unavailableVideo(), unavailableVideo(), metadata(numbAlbum, albumMedia), forbidden()),
+      { issue: 'metadata_no_aac' });
     for (const stub of logStubs) assert.equal(stub.mock.callCount(), 0);
   } finally {
     fetchStub.mock.restore();
     for (const stub of logStubs) stub.mock.restore();
   }
-  console.log('MIXER RELAY OK: AAC y Opus del mismo ID, cuerpo por rango y redirecciones validadas');
+  console.log('MIXER RELAY OK: AAC y Opus, rangos, redirecciones y respaldo verificado de Meteora');
 }
 
 await verifyMixerRelays();

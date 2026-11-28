@@ -93,4 +93,65 @@ try {
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
   globalThis.fetch = originalFetch;
 }
-console.log('STREAM RANGES OK: rangos de Safari, 416 y siguiente relay si falla el audio');
+
+const numbVideo = 'kXYiU_JCYtU';
+const numbAlbum = 'u-IcadiJCrE';
+const numbRequests = [];
+let videoAvailable = true;
+const numbRange = (range, params = '') => handler({
+  method: 'GET',
+  url: `/api/stream?id=${numbVideo}&itag=140&audio=1${params}`,
+  headers: { range }
+});
+try {
+  process.env.INVIDIOUS_INSTANCES = 'https://relay-one.test';
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input);
+    numbRequests.push(url.pathname);
+    const id = url.pathname.split('/').at(-1);
+    assert.ok(id === numbVideo || id === numbAlbum, 'Solo se prueba la publicación exacta o la del álbum verificado');
+    if (url.pathname.startsWith('/api/v1/videos/')) {
+      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: url.origin + '/audio/' + id }] });
+    }
+    if (id === numbVideo && !videoAvailable) return new Response('No disponible', { status: 403 });
+    const bytes = id === numbVideo ? 'abcdefghij' : '0123456789';
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range).map(Number);
+    if (start >= bytes.length) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${bytes.length}` } });
+    }
+    return new Response(bytes.slice(start, end + 1), {
+      status: 206, headers: { 'Content-Type': 'audio/mp4', 'Content-Range': `bytes ${start}-${end}/${bytes.length}` }
+    });
+  };
+
+  const exact = await numbRange('bytes=0-2', '&title=Numb&artist=Linkin%20Park&dur=187');
+  assert.equal(exact.status, 206);
+  assert.equal(await exact.text(), 'abc');
+  assert.deepEqual(numbRequests.splice(0), [`/api/v1/videos/${numbVideo}`, `/audio/${numbVideo}`]);
+
+  videoAvailable = false;
+  const fallback = await numbRange('bytes=0-2', '&backup=1');
+  assert.equal(fallback.status, 206);
+  assert.equal(fallback.headers.get('content-range'), 'bytes 0-2/10');
+  assert.equal(await fallback.text(), '012');
+  assert.deepEqual(numbRequests.splice(0), [
+    `/api/v1/videos/${numbVideo}`, `/audio/${numbVideo}`,
+    `/api/v1/videos/${numbAlbum}`, `/audio/${numbAlbum}`
+  ]);
+
+  videoAvailable = true;
+  const seek = await numbRange('bytes=6-8');
+  assert.equal(seek.status, 206);
+  assert.equal(seek.headers.get('content-range'), 'bytes 6-8/10');
+  assert.equal(await seek.text(), '678');
+  const pastEnd = await numbRange('bytes=20-21');
+  assert.equal(pastEnd.status, 416);
+  assert.equal(pastEnd.headers.get('content-range'), 'bytes */10');
+  assert.deepEqual(numbRequests, [`/audio/${numbAlbum}`, `/audio/${numbAlbum}`],
+    'Los rangos reutilizan el respaldo aunque el videoclip vuelva a responder');
+} finally {
+  if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
+  else process.env.INVIDIOUS_INSTANCES = savedRelays;
+  globalThis.fetch = originalFetch;
+}
+console.log('STREAM RANGES OK: rangos de Safari, 416, cambio de relay y grabación verificada');

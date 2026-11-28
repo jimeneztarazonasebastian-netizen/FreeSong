@@ -5,6 +5,7 @@ import { Readable } from 'stream';
 import { fetchYt, getRunsText, normalizeCookieInput, parseDuration } from './_yt.js';
 import { getAudioBuffer, getCookie, resolveMwebAudio } from './_hls.js';
 import { resolveRelayAudio, relayInstances } from './_relay.js';
+import { verifiedRecordingAlternate } from '../services/mixer/recording-alternates.mjs';
 
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const URL_TTL_MS = 30 * 60 * 1000; // 30 minutos de caché en memoria serverless
@@ -534,6 +535,7 @@ async function tryAltCandidates(altIds, itag, range, cacheKey, state, errors) {
 async function getUpstream(videoId, itag, range, backupIndex, title = '', artist = '', duration = 0, prewarm = false, audioOnly = false) {
   const cacheKey = `${videoId}:${itag}${audioOnly ? ':a' : ''}`;
   const errors = [];
+  const knownAlternate = verifiedRecordingAlternate(videoId);
 
   // 1. URL ya resuelta: evita pedir metadatos en cada fragmento de la canción.
   const cached = urlCache.get(cacheKey);
@@ -570,7 +572,7 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
     }
   })();
 
-  const altTask = (title || artist)
+  const altTask = !knownAlternate && (title || artist)
     ? (async () => {
         // En el precalentamiento no hay usuario esperando; aun así damos una
         // pequeña ventaja al vídeo original por si el relay responde rápido.
@@ -587,6 +589,13 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
 
   const winner = await firstSuccess([primaryTask, altTask]);
   if (winner) return { upstream: winner.upstream, errors };
+
+  // Una equivalencia verificada se prueba únicamente si el relay no pudo
+  // servir el original. Se conserva el mismo archivo para los rangos siguientes.
+  if (knownAlternate) {
+    const alternate = await tryAltCandidates([knownAlternate], itag, range, cacheKey, state, errors);
+    if (alternate.ok) return { upstream: alternate.upstream, errors };
+  }
 
   // Un precalentamiento fallido no debe encadenar los respaldos lentos.
   if (prewarm) return { upstream: null, errors };

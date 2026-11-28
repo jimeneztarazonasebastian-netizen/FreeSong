@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.56 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.57 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.56';
+  const APP_VERSION = '3.9.57';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -2069,9 +2069,11 @@
   const RELAY_URL_TTL_MS = 20 * 60 * 1000;
   const RELAY_PICK_CACHE_MAX = 150;
   const RELAY_AUDIO_ITAGS = ['139', '140', '141', '249', '250', '251'];
+  const RELAY_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
   let relayBases = RELAY_DEFAULT_BASES.slice();
-  let relayBasesRefreshStarted = false;
+  let relayInfoRequest = null;
+  const relayRecordingAlternates = new Map();
   const relaySources = new Map(); // `${videoId}:${itag}` -> { url, size, expires }
   const relayPending = new Map();
   const relaySourceFailures = new Map(); // evita repetir el 500 de un vídeo que no existe
@@ -2122,22 +2124,26 @@
   // Devuelve la lista conocida al instante (el primer arranque no debe esperar a
   // una función de Vercel). La lista del servidor se refresca en segundo plano.
   function loadRelayBases() {
-    if (!relayBasesRefreshStarted) {
-      relayBasesRefreshStarted = true;
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 2500);
-        fetch('/api/relay-info', { cache: 'no-store', signal: ctrl.signal })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            const list = Array.isArray(data && data.instances)
-              ? data.instances.filter((b) => /^https?:\/\//.test(String(b)))
-              : [];
-            if (list.length) relayBases = [...new Set([...list, ...RELAY_DEFAULT_BASES])];
-          })
-          .catch(() => {})
-          .finally(() => clearTimeout(timer));
-      } catch {}
+    if (!relayInfoRequest) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      relayInfoRequest = fetch('/api/relay-info', { cache: 'no-store', signal: ctrl.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const list = Array.isArray(data?.instances)
+            ? data.instances.filter((b) => /^https?:\/\//.test(String(b)))
+            : [];
+          if (list.length) relayBases = [...new Set([...list, ...RELAY_DEFAULT_BASES])];
+          const alternates = data?.recordingAlternates;
+          if (!alternates || typeof alternates !== 'object' || Array.isArray(alternates)) return;
+          for (const [id, alternate] of Object.entries(alternates)) {
+            if (RELAY_VIDEO_ID.test(id) && typeof alternate === 'string' && RELAY_VIDEO_ID.test(alternate) && id !== alternate) {
+              relayRecordingAlternates.set(id, alternate);
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => clearTimeout(timer));
     }
     return relayBases;
   }
@@ -2332,6 +2338,23 @@
     if (relayAltPending.has(cacheKey)) return relayAltPending.get(cacheKey);
 
     const task = (async () => {
+      loadRelayBases();
+      if (RELAY_VIDEO_ID.test(track.id)) await relayInfoRequest;
+      const alternateId = relayRecordingAlternates.get(track.id);
+      const tryAlternate = async (id) => {
+        const source = await resolveRelaySource(id, quality);
+        if (!source || source.videoId !== id) return null;
+        // Guarda el audio de respaldo bajo el id original para mantener la cola.
+        relaySources.set(cacheKey, source);
+        saveRelayDiskCacheSoon();
+        Diag.inc('alt');
+        return source;
+      };
+      if (alternateId) {
+        const source = await tryAlternate(alternateId);
+        if (source) return source;
+      }
+
       const query = `${track.title} ${track.artist || ''}`.trim();
       const duration = Number(track.durationSeconds || track.duration || 0);
       const bases = loadRelayBases().slice(0, 2);
@@ -2363,17 +2386,11 @@
           .sort((a, b) => duration > 0 ? Math.abs(a.seconds - duration) - Math.abs(b.seconds - duration) : 0);
 
         for (const candidate of candidates) {
-          if (attempted.has(candidate.id)) continue;
+          if (candidate.id === alternateId || attempted.has(candidate.id)) continue;
           if (attempted.size >= 3) return null;
           attempted.add(candidate.id);
-          const source = await resolveRelaySource(candidate.id, quality);
-          if (!source) continue;
-          source.videoId = candidate.id;
-          // Guárdala también bajo el id original para los cambios de pista.
-          relaySources.set(cacheKey, source);
-          saveRelayDiskCacheSoon();
-          Diag.inc('alt');
-          return source;
+          const source = await tryAlternate(candidate.id);
+          if (source) return source;
         }
       }
       return null;
@@ -2497,7 +2514,7 @@
   // resolución completa y empieza casi al instante.
   const proxyPrewarmStarted = new Set();
   function prewarmProxyStream(track) {
-    if (!track || !track.id || proxyPrewarmStarted.has(track.id) || isDownloaded(track.id)) return;
+    if (!track || !track.id || isAudiusTrack(track) || proxyPrewarmStarted.has(track.id) || isDownloaded(track.id)) return;
     if (navigator.onLine === false) return;
     const conn = navigator.connection;
     if (conn && (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || ''))) return;
@@ -2551,7 +2568,7 @@
     if (!tracks || !Array.isArray(tracks) || tracks.length === 0) return;
     // Pre-resuelve discretamente las primeras canciones vía Invidious directamente desde el navegador (sin saturar Vercel).
     // 2 pistas: la primera resolución en frío tarda ~3 s y así el toque suele encontrar la URL ya lista.
-    const candidates = tracks.slice(0, 2).filter((t) => t && t.id && !t.streamUrl && !isDownloaded(t.id));
+    const candidates = tracks.slice(0, 2).filter((t) => t && t.id && !isAudiusTrack(t) && !t.streamUrl && !isDownloaded(t.id));
     const primeId = candidates[0] && candidates[0].id;
 
     // Calienta el proxy en paralelo desde el primer instante para las dos

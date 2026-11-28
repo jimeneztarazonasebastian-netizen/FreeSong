@@ -6,6 +6,8 @@ import { chromium } from 'playwright-core';
 const port = 5234, base = `http://127.0.0.1:${port}`, relay = 'https://yt.chocolatemoo53.com';
 const primaryRelay = 'https://eu.yt.chocolatemoo53.com';
 const track = { id: 'recovery-1', title: 'Cancion original', artist: 'Artista', duration: 20 };
+const peligrosa = { id: '3Z8vF0Ppwa4', title: 'Peligrosa', artist: 'FloyyMenor', duration: 135 };
+const peligrosaAlbum = 'o_ROEXRusYA';
 const wav = Buffer.alloc(44 + 20 * 8000 * 2);
 wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
 wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
@@ -22,6 +24,7 @@ try {
   let failed = false, aliasRequested = false, checkedPrimaryAudio = false;
   const aliasSearches = [];
   const invalidAliasRequests = [];
+  const peligrosaAttempts = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const json = (route, value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
@@ -29,14 +32,27 @@ try {
   await page.route('**/*', (route, request) => {
     const url = new URL(request.url());
     if (url.origin === base) {
-      if (url.pathname === '/api/search') return json(route, { tracks: [track], items: [track] });
-      if (url.pathname === '/api/relay-info') return json(route, { instances: [primaryRelay, relay] });
-      if (url.pathname === '/api/stream') return failed ? json(route, { error: 'unavailable' }, 502) : audio(route);
+      if (url.pathname === '/api/search') {
+        const selected = url.searchParams.get('q') === 'Peligrosa' ? peligrosa : track;
+        return json(route, { tracks: [selected], items: [selected] });
+      }
+      if (url.pathname === '/api/relay-info') return json(route, {
+        instances: [primaryRelay, relay],
+        recordingAlternates: { [peligrosa.id]: peligrosaAlbum, [track.id]: 'invalid-alt' }
+      });
+      if (url.pathname === '/api/stream') {
+        if (url.searchParams.get('id') === peligrosa.id) peligrosaAttempts.push('proxy-original');
+        return failed ? json(route, { error: 'unavailable' }, 502) : audio(route);
+      }
       if (url.pathname.startsWith('/api/')) return json(route, { tracks: [], shelves: [], queries: [] });
       return route.continue();
     }
     if (url.origin === primaryRelay || url.origin === relay) {
       if (url.pathname === '/api/v1/search') {
+        if (url.searchParams.get('q')?.startsWith('Peligrosa ')) {
+          peligrosaAttempts.push('generic-search');
+          return json(route, []);
+        }
         aliasSearches.push(url.origin);
         const alias = { title: track.title, author: track.artist, lengthSeconds: 20 };
         if (url.origin === primaryRelay) {
@@ -49,6 +65,11 @@ try {
       }
       if (url.pathname.startsWith('/api/v1/videos/')) {
         const id = url.pathname.split('/').at(-1);
+        if (id === peligrosa.id) {
+          peligrosaAttempts.push('relay-original');
+          return json(route, { adaptiveFormats: [] });
+        }
+        if (id === peligrosaAlbum) peligrosaAttempts.push('relay-album');
         if (id.startsWith('invalid-')) invalidAliasRequests.push(id);
         const formats = [{ itag: '140', mimeType: 'audio/mp4', url: `${url.origin}/audio/${id}.m4a` }];
         if (url.origin === primaryRelay && id === track.id) {
@@ -56,6 +77,7 @@ try {
         }
         return json(route, { adaptiveFormats: formats });
       }
+      if (url.pathname === `/audio/${peligrosaAlbum}.m4a`) return audio(route);
       if (url.origin === primaryRelay && url.pathname.startsWith('/audio/')) {
         if (url.pathname.endsWith('-aac48.m4a') && !failed) return audio(route);
         checkedPrimaryAudio ||= request.headers().range === 'bytes=0-31';
@@ -80,6 +102,19 @@ try {
   assert.deepEqual(invalidAliasRequests, [], 'Solo se prueba audio de una grabación que coincide');
   const report = await page.evaluate(() => window.FreeSongDiag.report());
   assert.ok(report.events.some(event => event.name === 'relay-alt' && event.data.videoId === 'recovery-alias'));
+
+  await page.locator('#searchInput').fill('Peligrosa');
+  await page.locator('#searchResultsList').getByText('Peligrosa', { exact: true }).click();
+  await page.waitForFunction((id) => Array.from(document.querySelectorAll('audio')).some(audio =>
+    !audio.paused && audio.currentTime > 0.5 && audio.currentSrc.endsWith(`/audio/${id}.m4a`)), peligrosaAlbum, { timeout: 22000 });
+  const albumAttempt = peligrosaAttempts.indexOf('relay-album');
+  assert.ok(albumAttempt > 0, 'El relay del navegador debe probar el audio del álbum');
+  assert.ok(peligrosaAttempts.indexOf('relay-original') >= 0 && peligrosaAttempts.indexOf('relay-original') < albumAttempt);
+  assert.ok(peligrosaAttempts.indexOf('proxy-original') >= 0 && peligrosaAttempts.indexOf('proxy-original') < albumAttempt);
+  assert.ok(!peligrosaAttempts.includes('generic-search'), 'Un respaldo verificado debe evitar la búsqueda genérica');
+  const playback = await page.evaluate(() => window.FreeSongDiag.report().playback);
+  assert.equal(playback.track?.id, peligrosa.id, 'Mantiene la pista original en la cola y en la interfaz');
+  assert.equal(playback.ytMode, false);
   assert.deepEqual(errors, []);
-  console.log('RECUPERACIÓN RELAY OK: AAC alternativo de la misma pista; si falla el relay y el proxy, usa otra publicación verificada');
+  console.log('RECUPERACIÓN RELAY OK: AAC alternativo, búsqueda por grabación y versión de álbum verificada');
 } finally { await browser?.close(); server.kill(); }

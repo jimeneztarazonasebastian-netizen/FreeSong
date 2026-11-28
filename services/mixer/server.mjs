@@ -192,6 +192,7 @@ async function startRender(tracks, seconds, retained, limits) {
   const directory = await mkdtemp(join(tmpdir(), 'freesong-mix-'));
   const render = { directory, tracks, inputs, status: 'preparing',
     sources: inputs.map(source => source.kind), trackDurations: inputs.map(source => source.duration ?? null),
+    ...(inputs.some(source => source.alternateId) ? { sourceAlternates: inputs.map(source => source.alternateId ?? null) } : {}),
     relayIssues: inputs.map(source => source.relayIssue ?? null) };
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-filter_complex_threads', '1'];
   for (const source of inputs) {
@@ -406,8 +407,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method !== 'GET') return json(res, 405, { error: 'Método no admitido' });
       if (!match[2]) {
-        const { status, sources, trackDurations, relayIssues, failure, upstreamStatus, exitCode, exitSignal } = session.render || { status: 'preparing' };
-        return json(res, 200, { status, sources, trackDurations, relayIssues, failure, upstreamStatus, exitCode, exitSignal,
+        const { status, sources, trackDurations, sourceAlternates, relayIssues, failure, upstreamStatus, exitCode, exitSignal } = session.render || { status: 'preparing' };
+        return json(res, 200, { status, sources, trackDurations, sourceAlternates, relayIssues, failure, upstreamStatus, exitCode, exitSignal,
           ...(session.continuationStatus && authorized(req) ? { continuationStatus: session.continuationStatus } : {}),
           revision: session.revision, edit: session.edit, ...(session.launchKey ? { tracks: session.tracks } : {}) });
       }

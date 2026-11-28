@@ -1,3 +1,5 @@
+import { verifiedRecordingAlternate } from './recording-alternates.mjs';
+
 const europeanRelay = {
   origin: 'https://eu.yt.chocolatemoo53.com', companion: /^eu\.yt-comp\d+\.chocolatemoo53\.com$/, kind: 'relay-eu'
 };
@@ -103,6 +105,23 @@ export async function resolveMixerRelayAudio(id, deadline) {
   const primary = await resolveAudio(id, europeanRelay, AbortSignal.any([deadline, AbortSignal.timeout(5500)]));
   if (primary.url) return primary;
 
-  const fallback = await resolveAudio(id, usRelay, AbortSignal.any([deadline, AbortSignal.timeout(3500)]));
-  return fallback.url ? { ...fallback, relayIssue: primary.issue } : primary;
+  const fallback = resolveAudio(id, usRelay, AbortSignal.any([deadline, AbortSignal.timeout(3500)]));
+  const alternateId = verifiedRecordingAlternate(id);
+  if (!alternateId || deadline.aborted || primary.issue?.endsWith('_429')) {
+    const original = await fallback;
+    return original.url ? { ...original, relayIssue: primary.issue } : primary;
+  }
+
+  // Compartir el plazo de arranque entre el segundo relay y el audio de álbum.
+  // El videoclip conserva prioridad si el segundo relay consigue reproducirlo.
+  const alternateAbort = new AbortController();
+  const alternate = resolveAudio(alternateId, europeanRelay,
+    AbortSignal.any([deadline, AbortSignal.timeout(5500), alternateAbort.signal]));
+  const original = await fallback;
+  if (original.url) {
+    alternateAbort.abort();
+    return { ...original, relayIssue: primary.issue };
+  }
+  const album = await alternate;
+  return album.url ? { ...album, alternateId, relayIssue: primary.issue } : primary;
 }
