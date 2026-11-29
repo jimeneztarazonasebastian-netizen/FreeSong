@@ -157,3 +157,23 @@ dos fallos de reproducción a 0:00, avisos de sondeos `HEAD` y un intento de
 respaldo de YouTube. La 3.9.58 conserva el indicador de carga mientras
 existan intentos pendientes y respeta una pausa o un cambio de pista si
 una respuesta de un intento anterior llega tarde.
+
+En producción, el 29 de noviembre a las 09:51 de Bogotá, Render estaba
+dormido al abrir la PWA 3.9.58. El navegador inició una sola solicitud
+de despertar. Play se tocó **12,11 s** después de iniciar esa solicitud.
+«Numb» empezó a reproducirse **8,15 s** después de Play, con la página
+oculta desde los primeros **0,03 s** tras el toque. La respuesta válida de
+Render llegó **12,39 s** después de la primera solicitud al abrir.
+La espera se repartió entre la apertura y la reproducción.
+
+La medición anterior de 29,94 s iniciaba el despertar justo al tocar
+Play y ocurrió en otro ciclo de reposo. Cada cifra corresponde a su
+ejecución, ya que el tiempo de despertar de Render Free varía.
+
+La reproducción avanzó a «Peligrosa» con la página oculta y la misma URL
+HLS. El navegador usó un toque, una sesión y una solicitud de despertar.
+FFmpeg decodificó 20,016 s alrededor del fundido de 6 s, sin saltos de
+audio mayores a 1 ms ni ventanas de silencio en el fundido. La PWA
+terminó con cero descargas y cero fragmentos en la caché offline. Chrome
+emitió avisos de carga y siguió avanzando sin pausas. La comprobación
+del bloqueo físico de iOS sigue pendiente.
