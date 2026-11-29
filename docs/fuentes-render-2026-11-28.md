@@ -99,3 +99,61 @@ respaldo verificado para esos dos IDs. La interfaz y la cola conservan
 el ID original. El mezclador usa la duración del audio que encontró.
 La PWA precarga las pistas de YouTube y deja que Audius use su propia ruta.
 [Equivalencias verificadas](../services/mixer/recording-alternates.mjs)
+
+## Cola Numb → Peligrosa con la PWA oculta
+
+La prueba usa la PWA publicada en Chrome con un perfil de iPhone. La página
+pasa a oculta inmediatamente después de un toque real en Play. El navegador
+usa el flujo HLS de producción. Para medir el arranque en frío, se intercepta
+la precarga de `/health` en el navegador y se confirma el reposo mediante
+`/robots.txt`. El clic inicia el flujo habitual y despierta el servicio.
+
+La primera ejecución en frío se descartó. El script de medición trataba
+`startAt` como obligatorio aunque la PWA lo omite al partir de 0:00.
+Después de corregir la comprobación se probó la reanudación en caliente
+cerca del final de «Numb». Empezó a reproducir con la página oculta
+en **33,74 s**. La prueba de reanudación alcanzó el tiempo de espera
+sin confirmar el cambio de pista en Chrome. La sesión de prueba se
+cerró antes de iniciar otro periodo de reposo.
+
+A las **14:41** de Bogotá, Render volvió a confirmar el reposo. La PWA 3.9.57
+inició desde 0:00 la cola `kXYiU_JCYtU` → `3Z8vF0Ppwa4` con la revisión
+`a0fbcdf4fabe`.
+
+| Hito | Tiempo |
+| --- | ---: |
+| Página oculta desde el toque de Play | 0,14 s |
+| Render respondió tras la solicitud HLS | 22,79 s |
+| Primer segmento recibido tras la solicitud HLS | 29,27 s |
+| «Numb» empezó a reproducirse desde el toque de Play | **29,94 s** |
+
+«Numb» usó su publicación original y «Peligrosa» usó el audio de
+*EL COMIENZO* a través del relay europeo. El navegador llegó a
+«Peligrosa» con la página todavía oculta, un solo toque y la misma
+sesión y URL HLS. El fundido configurado de 6 s abarcó del segundo
+181,199 al 187,199 de la mezcla. FFmpeg decodificó en memoria 20,016 s
+alrededor de la transición a partir de cinco segmentos. La revisión
+de 862 cuadros AAC no detectó saltos mayores a 1 ms, y cada ventana
+de 100 ms del fundido contenía audio.
+
+Chrome emitió 23 avisos `stalled` después del arranque. El reloj siguió
+avanzando, y no se registraron pausas. La caché de audio offline, la
+biblioteca de descargas y las solicitudes de descarga quedaron en cero.
+Se cerró la sesión de prueba. La visibilidad de pantalla bloqueada fue
+simulada en Chrome. La suspensión real de iOS sigue pendiente de probar.
+
+## Mejora de arranque del 29 de noviembre
+
+FreeSong 3.9.58 empieza a despertar Render desde la cabecera de la PWA
+instalada en iPhone si Crossfade está activado, la app está visible y hay
+red. Al cargar el reproductor se reutiliza esa solicitud. La preparación
+del audio y el flujo HLS siguen comenzando con el toque de Play.
+La función de Vercel comprueba antes si el primer segmento está disponible.
+La mejora adelanta parte de la espera al tiempo de navegación y deja a
+Render Free dormir cuando termina el uso. [Comportamiento de Render Free](https://render.com/docs/free#spinning-down-on-idle)
+
+El diagnóstico 3.9.57 del 29 de noviembre provenía de Android y registró
+dos fallos de reproducción a 0:00, avisos de sondeos `HEAD` y un intento de
+respaldo de YouTube. La 3.9.58 conserva el indicador de carga mientras
+existan intentos pendientes y respeta una pausa o un cambio de pista si
+una respuesta de un intento anterior llega tarde.

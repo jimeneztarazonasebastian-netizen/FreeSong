@@ -135,7 +135,7 @@ async function nativeMixerStart(req, res, url, key, id) {
         if (health.nativeStart !== true) return reply(res, 503, { error: 'El mezclador todavía no admite el inicio directo.' });
         break;
       }
-      await delay(900, undefined, { signal });
+      await delay(600, undefined, { signal });
     }
     const queue = await tracks;
     if (!queue) return reply(res, 502, { error: 'No se encontraron pistas compatibles para el crossfade.' });
@@ -149,11 +149,13 @@ async function nativeMixerStart(req, res, url, key, id) {
     if (created.status === 409) return reply(res, 409, { error: 'La sesión ya existe con otra mezcla.' });
     if (!created.ok || data.id !== id) return reply(res, 502, { error: 'No se pudo preparar la mezcla.' });
 
+    let manifestChecks = 0;
     for (;;) {
       const response = await requestRender(playlistPath);
+      const nextCheck = ++manifestChecks < 5 ? 250 : 500;
       if (response.status === 503) {
         await response.body?.cancel();
-        await delay(500, undefined, { signal });
+        await delay(nextCheck, undefined, { signal });
         continue;
       }
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/vnd.apple.mpegurl')) {
@@ -167,7 +169,7 @@ async function nativeMixerStart(req, res, url, key, id) {
         res.setHeader('Location', origin + playlistPath);
         return res.status(307).end();
       }
-      await delay(500, undefined, { signal });
+      await delay(nextCheck, undefined, { signal });
     }
   } catch {
     if (disconnected.signal.aborted) return;

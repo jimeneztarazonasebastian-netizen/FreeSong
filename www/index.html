@@ -10,11 +10,29 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="FreeSong" />
   <title>FreeSong</title>
+  <script>
+    // Empieza a despertar Render mientras se carga la interfaz de la PWA.
+    (() => {
+      try {
+        if (location.origin !== 'https://freesong-pied.vercel.app' ||
+            document.visibilityState !== 'visible' || navigator.onLine === false ||
+            !(/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) ||
+            !(navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) ||
+            localStorage.getItem('fs_crossfade') !== 'true') return;
+        const url = 'https://freesong-mixer.onrender.com/health';
+        const ready = fetch(url, { cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(60_000) })
+          .then(async response => response.ok && (await response.json()).ok === true)
+          .catch(() => false);
+        window.FreeSongMixerBoot = { url, started: Date.now(), ready };
+      } catch {}
+    })();
+  </script>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="app.css?v=3.9.57" />
+  <link rel="stylesheet" href="app.css?v=3.9.58" />
 </head>
 <body data-tab="home" class="font-sans antialiased select-none bg-zinc-950 text-zinc-100 overflow-hidden">
 
@@ -560,7 +578,7 @@
         <div class="rounded-2xl p-4 bg-zinc-900/80 border border-zinc-800 space-y-2 text-xs text-zinc-400">
           <p class="font-bold text-sm text-zinc-200">Acerca de FreeSong</p>
           <p>Reproductor de música para iPhone y la web. Incluye cola editable, letras sincronizadas y estadísticas de escucha.</p>
-          <p class="text-[11px] text-zinc-500 pt-1">Versión 3.9.57</p>
+          <p class="text-[11px] text-zinc-500 pt-1">Versión 3.9.58</p>
         </div>
 
         <button id="btnClearData" class="w-full py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold hover:bg-red-500/20 transition press">
@@ -1166,12 +1184,12 @@
     <div id="ytDeck"></div>
   </div>
 
-  <script src="util.js?v=3.9.57"></script>
-  <script src="storage.js?v=3.9.57"></script>
-  <script src="lyrics.js?v=3.9.57"></script>
-  <script src="diag.js?v=3.9.57"></script>
-  <script src="pwa.js?v=3.9.57"></script>
-  <script src="native-audio.js?v=3.9.57"></script>
-  <script src="app.min.js?v=3.9.57"></script>
+  <script src="util.js?v=3.9.58"></script>
+  <script src="storage.js?v=3.9.58"></script>
+  <script src="lyrics.js?v=3.9.58"></script>
+  <script src="diag.js?v=3.9.58"></script>
+  <script src="pwa.js?v=3.9.58"></script>
+  <script src="native-audio.js?v=3.9.58"></script>
+  <script src="app.min.js?v=3.9.58"></script>
 </body>
 </html>

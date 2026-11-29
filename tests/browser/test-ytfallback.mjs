@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 const PORT = Number(process.env.YTFALLBACK_PORT) || 5221;
 const BASE = `http://127.0.0.1:${PORT}`;
 const IOS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 const TRACKS = Array.from({ length: 2 }, (_, i) => ({
   id: `sabr-${i + 1}`,
   title: `Cancion sabr ${i + 1}`,
@@ -44,10 +45,13 @@ window.__ytStateVal = -1;
 window.YT = {
   Player: function (el, opts) {
     var self = this;
+    window.__ytAutoplay = opts.playerVars.autoplay;
     window.__ytState = function (d) {
       window.__ytStateVal = d;
-      if (opts && opts.events && opts.events.onStateChange) opts.events.onStateChange({ data: d });
+      opts.events.onStateChange({ data: d, target: self });
     };
+    window.__ytError = function (code) { opts.events.onError({ data: code, target: self }); };
+    window.__ytReady = function () { opts.events.onReady({ target: self }); };
     self.loadVideoById = function (o) {
       window.__ytLoaded = (o && o.videoId) || o;
       window.__ytCurrentTime = (o && o.startSeconds) || 0;
@@ -59,12 +63,13 @@ window.YT = {
     self.pauseVideo = function () { window.__ytPauses++; window.__ytStateVal = 2; };
     self.stopVideo = function () { window.__ytStateVal = 0; };
     self.getPlayerState = function () { return window.__ytStateVal; };
+    self.getVideoData = function () { return { video_id: window.__ytLoaded }; };
     self.getCurrentTime = function () { return window.__ytCurrentTime; };
     self.getDuration = function () { return 60; };
     self.seekTo = function (sec) { window.__ytSeeks.push(sec); window.__ytCurrentTime = sec; };
     self.setVolume = function () {};
     self.setPlaybackRate = function () {};
-    setTimeout(function () { if (opts && opts.events && opts.events.onReady) opts.events.onReady({ target: self }); }, 10);
+    if (!window.__manualYtReady) setTimeout(window.__ytReady, 10);
   }
 };
 setTimeout(function () { if (window.onYouTubeIframeAPIReady) window.onYouTubeIframeAPIReady(); }, 50);
@@ -147,7 +152,46 @@ try {
   assert.ok(!state.paused, 'La app quedó en pausa');
   await desktopCtx.close();
 
-  // 2) iPhone PWA: una fuente caída deja al usuario cambiar de pista sin iframe.
+  // 2) Android: un iframe lento no declara fallo ni sale de pausa por sí solo.
+  const androidCtx = await browser.newContext({ viewport: { width: 393, height: 852 }, serviceWorkers: 'block', userAgent: ANDROID_UA });
+  await androidCtx.addInitScript(() => {
+    window.__manualYtReady = true;
+    Object.defineProperty(navigator, 'standalone', { value: true });
+  });
+  const androidPage = await androidCtx.newPage();
+  const androidTrack = { ...TRACKS[0], id: 'slowIframe1' };
+  await setupRoutes(androidPage, { search: () => [androidTrack] });
+  await androidPage.goto(`${BASE}/?v=slow-iframe`, { waitUntil: 'load' });
+  await androidPage.locator('[data-nav="search"]').first().click();
+  await androidPage.locator('#searchInput').fill('iframe lento');
+  await androidPage.locator('#searchResultsList [data-search-idx]').filter({ hasText: androidTrack.title }).click();
+  await androidPage.waitForFunction(() => typeof window.__ytReady === 'function', null, { timeout: 10000 });
+
+  const androidState = () => androidPage.evaluate(() => ({
+    loading: document.getElementById('miniPlayBtn').querySelector('.animate-spin') !== null,
+    playing: window.FreeSongDiag.report().playback.isPlaying,
+    unavailable: !document.getElementById('streamFallback').classList.contains('hidden')
+  }));
+  assert.deepEqual(await androidState(), { loading: true, playing: true, unavailable: false });
+  assert.equal(await androidPage.evaluate(() => window.__ytAutoplay), 0);
+
+  await androidPage.locator('#miniPlayBtn').click();
+  await androidPage.evaluate(() => window.__ytReady());
+  assert.deepEqual(await androidState(), { loading: false, playing: false, unavailable: false });
+  assert.equal(await androidPage.evaluate(() => window.__ytLoaded), undefined, 'Un iframe tardío arrancó tras la pausa');
+  await androidPage.locator('#miniPlayBtn').click();
+  assert.equal(await androidPage.evaluate(() => window.__ytLoaded), androidTrack.id);
+  assert.deepEqual(await androidState(), { loading: false, playing: true, unavailable: false });
+
+  await androidPage.locator('#miniPlayBtn').click();
+  await androidPage.evaluate(() => { window.__ytState(1); window.__ytError(150); });
+  assert.deepEqual(await androidState(), { loading: false, playing: false, unavailable: false }, 'Eventos tardíos cambiaron la pausa');
+  await androidPage.locator('#miniPlayBtn').click();
+  await androidPage.evaluate(() => { window.__ytError(150); window.__ytState(1); });
+  assert.deepEqual(await androidState(), { loading: false, playing: false, unavailable: true }, 'El error definitivo debe permitir un reintento');
+  await androidCtx.close();
+
+  // 3) iPhone PWA: una fuente caída deja al usuario cambiar de pista sin iframe.
   const iosCtx = await browser.newContext({
     viewport: { width: 393, height: 852 },
     serviceWorkers: 'block',

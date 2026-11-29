@@ -314,6 +314,62 @@ try {
   console.log('  isla dinámica protegida, descarga ausente recuperada por red y vídeo alternativo a petición');
   await context.close();
 
+  const openingContext = await browser.newContext({ ...iphone, serviceWorkers: 'block' });
+  const productionOrigin = 'https://freesong-pied.vercel.app';
+  const mixerConfigUrl = productionOrigin + '/api/health?mixer=1';
+  let releaseApp;
+  const appReady = new Promise(resolve => { releaseApp = resolve; });
+  let releaseWake;
+  const wakeReady = new Promise(resolve => { releaseWake = resolve; });
+  let openingWakes = 0;
+  try {
+    await openingContext.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      localStorage.setItem('fs_crossfade', 'true');
+    });
+    await openingContext.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.href === wakeUrl) {
+        openingWakes++;
+        await wakeReady;
+        return route.fulfill({ headers: { 'Access-Control-Allow-Origin': productionOrigin }, json: { ok: true } });
+      }
+      if (url.origin !== productionOrigin) return route.abort();
+      if (url.href === mixerConfigUrl) return route.fulfill({ json: { configured: true, nativeStart: true, wakeUrl } });
+      if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { tracks: [], shelves: [], queries: [] } });
+      if (url.pathname === '/app.min.js') await appReady;
+      const local = await fetch(base + url.pathname + url.search, { redirect: 'error' });
+      return route.fulfill({
+        status: local.status,
+        contentType: local.headers.get('content-type') || undefined,
+        body: Buffer.from(await local.arrayBuffer())
+      });
+    });
+    const openingPage = await openingContext.newPage();
+    await Promise.all([
+      openingPage.waitForRequest(wakeUrl, { timeout: 6000 }),
+      openingPage.goto(productionOrigin, { waitUntil: 'commit' })
+    ]);
+    assert.equal(await openingPage.evaluate(() => document.readyState), 'loading',
+      'La PWA debe despertar Render antes de cargar el JavaScript principal');
+    await openingPage.evaluate(() => { window.testMixerWake = window.FreeSongMixerBoot.ready; });
+    const configured = openingPage.waitForResponse(mixerConfigUrl, { timeout: 6000 });
+    releaseApp();
+    await configured;
+    await openingPage.waitForFunction(() => window.FreeSongDiag?.report().playback?.settings.crossfade &&
+      !window.FreeSongMixerBoot, null, { timeout: 6000 });
+    assert.equal(openingWakes, 1, 'El inicio debe reutilizar el despertar mientras Render arranca');
+    releaseWake();
+    assert.equal(await openingPage.evaluate(() => window.testMixerWake), true);
+    await openingPage.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(openingWakes, 1, 'La respuesta de Render no debe iniciar otro despertar');
+  } finally {
+    releaseApp();
+    releaseWake();
+    await openingContext.close();
+  }
+  console.log('  despertar único de Render en paralelo con la apertura de la PWA');
+
   const autoContext = await browser.newContext({ ...iphone, serviceWorkers: 'block' });
   const autoplayTracks = [
     { id: 'audius:Autofirst', title: 'Pista automática inicial', artist: 'Prueba', duration: 8 },

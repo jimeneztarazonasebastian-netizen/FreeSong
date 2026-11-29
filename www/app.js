@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.57 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.58 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.57';
+  const APP_VERSION = '3.9.58';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -340,6 +340,7 @@
   let lastFinishedTrackId = '';
   let lastFinishedAt = 0;
   let autoPlayRetryTimer = null;
+  let autoPlayRetryGeneration = 0;
   let autoPlayAttempts = 0;
   let pendingAutoPlayTrackId = '';
   // iOS puede rechazar play() cuando el cambio de pista ocurrió con la pantalla
@@ -350,6 +351,7 @@
   let lastKnownPosition = { id: '', seconds: 0, at: 0 };
   // Recuperación de stream aplazada hasta que la app vuelva a primer plano.
   let pendingStreamRecovery = null;
+  let streamRecovery = null;
   // Arranque de YouTube Web aplazado: el iframe no reproduce con la pantalla
   // bloqueada, así que se lanza al volver a la app (no en segundo plano).
   let pendingYtStart = null;
@@ -402,6 +404,7 @@
   }
 
   function clearAutoPlayRetry() {
+    autoPlayRetryGeneration++;
     if (autoPlayRetryTimer) {
       clearTimeout(autoPlayRetryTimer);
       autoPlayRetryTimer = null;
@@ -417,6 +420,7 @@
   function armAutoPlayRetry(track, player) {
     clearAutoPlayRetry();
     if (!track || !player) return;
+    const generation = autoPlayRetryGeneration;
     pendingAutoPlayTrackId = track.id;
     S.isPlaying = true;
     updatePlayPauseIcons(true, true);
@@ -434,9 +438,11 @@
         promise = Promise.reject(err);
       }
       Promise.resolve(promise).then(() => {
+        if (generation !== autoPlayRetryGeneration) return;
         pendingAutoPlayTrackId = '';
         autoPlayBlocked = false;
       }).catch(() => {
+        if (generation !== autoPlayRetryGeneration) return;
         if (autoPlayAttempts >= 6) {
           // No borres la intención de reproducir: iOS la sigue bloqueando
           // hasta que haya un gesto. Al volver a la app o pulsar play se retoma.
@@ -781,6 +787,7 @@
       pendingYtStart = null;
     }
     if (isYtMode) {
+      if (pendingYtRequest) return;
       try {
         if (ytPlayer && typeof ytPlayer.getPlayerState === 'function' && ytPlayer.getPlayerState() !== 1) {
           ytPlayer.playVideo();
@@ -807,7 +814,7 @@
         }
         // El intento anterior pudo quedar colgado al suspender iOS: libera el
         // guard para que la recuperación abra una fuente nueva de verdad.
-        current._recovering = false;
+        streamRecovery = null;
         S.isPlaying = true;
         Diag.log('recovery-now', { id: current.id, at: Math.round(target) });
         handleStreamFailure(current, p);
@@ -853,7 +860,7 @@
     if (queueMix?.needsResume && navigator.audioSession.state === 'active') resumeInterruptedMix(queueMix);
   });
 
-  // --- Motor de Audio YouTube Web (Respaldo Infalible sin Errores 502) ---
+  // --- Motor de Audio YouTube Web (respaldo de escritorio y Android) ---
   let isYtMode = false;
   let ytPlayer = null;
   let isYtReady = false;
@@ -917,7 +924,7 @@
     const startSec = initialStart > 0 ? initialStart : (pendingYtRequest?.start || 0);
     try {
       const playerVars = {
-        autoplay: videoId ? 1 : 0,
+        autoplay: 0,
         controls: 1,
         disablekb: 1,
         fs: 0,
@@ -938,7 +945,7 @@
             clearYtInitWatchdog();
             isYtReady = true;
             configureYtIframeElement(event?.target?.getIframe?.() || $('ytDeck'));
-            if (isYtMode && pendingYtRequest && S.currentTrack && pendingYtRequest.track.id === S.currentTrack.id) {
+            if (isYtMode && !userIntentionalPause && pendingYtRequest && pendingYtRequest.track === S.currentTrack) {
               const req = pendingYtRequest;
               pendingYtRequest = null;
               triggerYtLoad(req.track, req.start);
@@ -959,13 +966,25 @@
   };
 
 
+  function isCurrentYtEvent(event) {
+    if (!isYtMode || pendingYtRequest || !S.currentTrack) return false;
+    const videoId = event.target?.getVideoData?.()?.video_id;
+    return !videoId || videoId === S.currentTrack.id;
+  }
+
   function onYtStateChange(event) {
-    if (!isYtMode) return;
+    if (!isCurrentYtEvent(event)) return;
+    if (userIntentionalPause) {
+      if (event.data === 1) {
+        try { ytPlayer?.pauseVideo?.(); } catch {}
+      }
+      return;
+    }
     if (event.data === 1) { // PLAYING
       clearYtStartWatchdog();
       clearYtInitWatchdog();
       S.isPlaying = true;
-      userIntentionalPause = false;
+      setStreamFallback(null);
       consecutiveStreamFailures = 0;
       consecutiveSkippedTracks = 0;
       if (pendingStartId && S.currentTrack && pendingStartId === S.currentTrack.id) {
@@ -1024,12 +1043,17 @@
   }
 
   function onYtError(event) {
+    if (!isCurrentYtEvent(event) || userIntentionalPause) return;
     console.warn('[FreeSong] Error en reproductor YouTube Web:', event.data);
     Diag.log('yt-error', { code: event && event.data, id: S.currentTrack ? S.currentTrack.id : '' });
+    failYouTubePlayback();
+  }
+
+  function failYouTubePlayback() {
     stopYtProgressTimer();
     clearYtStartWatchdog();
-    if (!noteStreamFailure()) return;
-    playNext(true, true);
+    if (!noteStreamFailure() || S.queue.length < 2 || getNextIndex(true) < 0) stopAfterStreamFailures();
+    else playNext(true, true);
   }
 
   function startYtProgressTimer() {
@@ -1084,6 +1108,7 @@
     isYtMode = true;
     S.isPlaying = true;
     userIntentionalPause = false;
+    setStreamFallback(null);
     if (streamWatchdogTimer) {
       clearTimeout(streamWatchdogTimer);
       streamWatchdogTimer = null;
@@ -1121,13 +1146,12 @@
     // dejes la cola colgada: pasa a la siguiente pista.
     ytStartWatchdog = setTimeout(() => {
       ytStartWatchdog = null;
-      if (!isYtMode || !S.isPlaying || userIntentionalPause) return;
+      if (!isYtMode || S.currentTrack !== track || !S.isPlaying || userIntentionalPause) return;
       try {
         if (ytPlayer && typeof ytPlayer.getPlayerState === 'function' && ytPlayer.getPlayerState() === 1) return;
       } catch {}
       console.warn('[FreeSong] YouTube Web no arrancó; pasando a la siguiente.');
-      if (!noteStreamFailure()) return;
-      playNext(true, true);
+      failYouTubePlayback();
     }, 16000);
   }
 
@@ -1185,6 +1209,11 @@
     consecutiveStreamFailures = 0;
     userIntentionalPause = true;
     S.isPlaying = false;
+    streamRecovery = null;
+    pendingStreamRecovery = null;
+    pendingYtStart = null;
+    clearEndOfTrackTimer();
+    clearAutoPlayRetry();
     pauseAudioKeepAlive();
     try {
       audioDecks.forEach((deck) => deck.pause());
@@ -1225,7 +1254,7 @@
   // en un bucle de saltos.
   function skipFailedTrack(track) {
     Diag.inc('skips');
-    if (S.queue.length <= 1) {
+    if (S.queue.length <= 1 || getNextIndex(true) < 0) {
       stopAfterStreamFailures();
       return;
     }
@@ -1234,11 +1263,16 @@
       stopAfterStreamFailures();
       return;
     }
-    console.warn(`[FreeSong] Saltando pista no reproducible: ${track && track.title}`);
-    showToast(`No se pudo reproducir "${track ? track.title : 'esta pista'}". Pasando a la siguiente...`, 2400);
+    const signal = window.activeStreamAbort?.signal;
+    const player = getActivePlayer();
+    const src = player?.src;
+    const position = player?.currentTime || 0;
     const advance = () => {
-      if (userIntentionalPause) return;
-      if (S.queue[S.currentIndex] && S.queue[S.currentIndex].id !== (track && track.id)) return;
+      if (userIntentionalPause || signal?.aborted || S.queue[S.currentIndex] !== track) return;
+      if (player !== getActivePlayer() || player?.src !== src) return;
+      if (!player?.paused && (player?.currentTime || 0) > position + 0.02) return;
+      console.warn(`[FreeSong] Saltando pista no reproducible: ${track && track.title}`);
+      showToast(`No se pudo reproducir "${track ? track.title : 'esta pista'}". Pasando a la siguiente...`, 2400);
       playNext(true, true);
     };
     if (isIOSDevice && isBackground()) advance();
@@ -1293,12 +1327,13 @@
       player.dataset.sourceToken = String(token);
       if (pos > 0) player.addEventListener('loadedmetadata', seek, { once: true });
       player.src = url;
+      const assignedSource = player.src;
       player.load();
       if (pos > 0) seek();
       const pr = player.play();
       if (pr && pr.catch) {
         pr.catch(() => {
-          if (typeof onPlayRejected === 'function') onPlayRejected();
+          if (player.dataset.sourceToken === String(token) && player.src === assignedSource) onPlayRejected?.();
         });
       }
       return true;
@@ -1311,7 +1346,7 @@
   // directo sobrevive al corte del proxy; si no hay relay en ~3 s, el proxy
   // con `backup` responde en 1-2 s.
   async function handleStreamFailure(track, deck) {
-    if (nativeAudio || queueMix?.active) return;
+    if (nativeAudio || queueMix?.active || userIntentionalPause) return;
     if (isAudiusTrack(track)) {
       userIntentionalPause = true;
       S.isPlaying = false;
@@ -1329,18 +1364,21 @@
       return;
     }
     if (S.queue[S.currentIndex] !== track) return;
+    const player = deck && deck === getActivePlayer() ? deck : getActivePlayer();
+    if (!player) return;
+    const src = player.src;
+    const signal = window.activeStreamAbort?.signal;
     // Varios eventos 'error' pueden dispararse seguidos por el mismo corte.
     // Si iOS suspendió la app a mitad de una recuperación, el guard puede
     // quedarse pegado; caducarlo permite reintentar al volver a primer plano.
-    if (track._recovering && Date.now() - (Number(track._recoveringAt) || 0) < 12000) return;
-    track._recovering = true;
-    track._recoveringAt = Date.now();
+    if (streamRecovery?.player === player && streamRecovery.src === src && Date.now() - streamRecovery.started < 12000) return;
+    const recovery = { player, src, started: Date.now() };
+    streamRecovery = recovery;
 
     try {
-      const player = deck && deck === getActivePlayer() ? deck : getActivePlayer();
-      if (!player) return;
       const canRecover = () => {
-        if (S.queue[S.currentIndex] !== track || userIntentionalPause || isYtMode || player !== getActivePlayer()) return false;
+        if (streamRecovery !== recovery || S.queue[S.currentIndex] !== track || signal?.aborted ||
+            userIntentionalPause || isYtMode || player !== getActivePlayer() || player.src !== src) return false;
         if (isIOSDevice && isBackground()) {
           pendingStreamRecovery = { trackId: track.id, seconds: lastKnownSecondsFor(track.id), at: Date.now() };
           return false;
@@ -1362,6 +1400,11 @@
       if (resumeAt > 0 && knownDuration > 0 && resumeAt > knownDuration - 3) {
         handleTrackFinished(track);
         return;
+      }
+
+      if (!isBackground()) {
+        S.isPlaying = true;
+        updatePlayPauseIcons(true, true);
       }
 
       Diag.log('stream-fail', {
@@ -1429,7 +1472,7 @@
       // directo sobrevive al corte del proxy; si no hay relay en ~3 s, el proxy
       // con `backup` responde en 1-2 s.
       const retryIfRejected = () => {
-        if (!S.isPlaying || userIntentionalPause || isYtMode) return;
+        if (!S.isPlaying || userIntentionalPause || isYtMode || signal?.aborted) return;
         if (S.queue[S.currentIndex] !== track) return;
         armAutoPlayRetry(track, player);
       };
@@ -1534,7 +1577,7 @@
         return;
       } catch {}
     } finally {
-      track._recovering = false;
+      if (streamRecovery === recovery) streamRecovery = null;
     }
   }
 
@@ -1644,24 +1687,24 @@
     });
 
     deck.addEventListener('waiting', () => {
-      if (queueMix?.active) return;
+      if (isYtMode || queueMix?.active) return;
       if (idx === activeDeckIdx && S.isPlaying) {
         updatePlayPauseIcons(true, true);
       }
     });
 
     deck.addEventListener('play', () => {
-      if (queueMix?.active) return;
+      if (isYtMode || queueMix?.active) return;
       if (idx === activeDeckIdx && !deck.paused && !userIntentionalPause) {
         S.isPlaying = true;
         userIntentionalPause = false;
-        updatePlayPauseIcons(true, false);
+        updatePlayPauseIcons(true, deck.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
       }
     });
 
     deck.addEventListener('playing', () => {
-      if (queueMix?.active) return;
+      if (isYtMode || queueMix?.active) return;
       // Los eventos se encolan: pueden llegar después de cambiar de fuente,
       // cambiar de deck o de que el usuario haya pulsado pausa.
       if (idx !== activeDeckIdx || deck.paused || deck.ended || userIntentionalPause) return;
@@ -1678,6 +1721,8 @@
       if (idx === activeDeckIdx) clearAutoPlayRetry();
       if (idx === activeDeckIdx && S.queue[S.currentIndex]) {
         const playingTrack = S.queue[S.currentIndex];
+        streamRecovery = null;
+        setStreamFallback(null);
         const playingSrc = deck.currentSrc || deck.src || '';
         // Un arranque desde 0 sí es una reproducción limpia; una reanudación a
         // mitad de canción conserva el nivel de fallback para no reintentar sin fin.
@@ -1710,7 +1755,7 @@
       }    });
 
     deck.addEventListener('pause', () => {
-      if (queueMix?.active) return;
+      if (isYtMode || queueMix?.active) return;
       // Ignorar el evento 'pause' interno que el navegador emite automáticamente al cambiar deck.src
       if (isTransitioningTrack || !deck.paused) return;
 
@@ -1737,6 +1782,7 @@
           }
           recentDeckPause = { deck, track: currentTrack, source: deck.src, at: performance.now() };
         }
+        if (streamRecovery?.player === deck && !userIntentionalPause && S.isPlaying) return;
         S.isPlaying = false;
         updatePlayPauseIcons(false, false);
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
@@ -2486,9 +2532,10 @@
     const currentSrc = player.src || '';
     if (currentSrc.startsWith('blob:') || isDownloaded(track.id)) return;
     const token = ++relayUpgradeToken;
+    const signal = window.activeStreamAbort?.signal;
 
     resolveRelaySource(track.id, S.audioQuality).then((source) => {
-      if (!source || token !== relayUpgradeToken) return;
+      if (!source || token !== relayUpgradeToken || signal?.aborted || player.src !== currentSrc) return;
       if (S.queue[S.currentIndex] !== track || isYtMode || queueMix?.active || !S.isPlaying || userIntentionalPause) return;
       if (player !== getActivePlayer()) return;
       if ((player.src || '').startsWith('blob:')) return;
@@ -2501,11 +2548,12 @@
       const resumeAt = isFinite(player.currentTime) && player.currentTime > 0.5
         ? player.currentTime
         : lastKnownSecondsFor(track.id);
-      switchPlayerSource(player, source.url, resumeAt, () => {
-        if (!S.isPlaying || userIntentionalPause || isYtMode) return;
+      const switched = switchPlayerSource(player, source.url, resumeAt, () => {
+        if (!S.isPlaying || userIntentionalPause || isYtMode || signal?.aborted) return;
         if (S.queue[S.currentIndex] !== track) return;
         armAutoPlayRetry(track, player);
       });
+      if (switched) armStreamWatchdog(track, 7000);
     }).catch(() => {});
   }
 
@@ -3436,14 +3484,16 @@
     if (!canLaunchNativeMix() || Date.now() - mixerWarmAt < warmInterval) return;
     // Warm only on normal use. No periodic requests or background wakeups.
     mixerWarmAt = Date.now();
-    queueMixRequest('GET', null).then(({ configured, nativeStart, wakeUrl }) => {
+    queueMixRequest('GET', null).then(async ({ configured, nativeStart, wakeUrl }) => {
       nativeMixLauncher = nativeStart === true;
-      if (configured && wakeUrl) {
-        return fetch(wakeUrl, { cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(60_000) }).then(response => {
-          void response.body?.cancel().catch(() => {});
-          if (!response.ok) throw new Error('Render no está listo');
-        });
-      }
+      if (!configured || !wakeUrl) return;
+      const opening = window.FreeSongMixerBoot;
+      delete window.FreeSongMixerBoot;
+      const canReuse = opening?.url === wakeUrl && Date.now() - opening.started < warmInterval;
+      const ready = canReuse ? await opening.ready
+        : await fetch(wakeUrl, { cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(60_000) })
+          .then(async response => response.ok && (await response.json()).ok === true);
+      if (!ready) throw new Error('Render no está listo');
     }).catch(() => {
       // Un calentamiento fallido permite otro intento con el siguiente uso.
       mixerWarmAt = Date.now() - warmInterval + 30_000;
@@ -4089,6 +4139,7 @@
     plannedShuffle = null;
     isTransitioningTrack = false;
     pendingStreamRecovery = null;
+    streamRecovery = null;
     pendingYtStart = null;
     clearEndOfTrackTimer();
     clearAutoPlayRetry();
@@ -4113,7 +4164,6 @@
 
     userIntentionalPause = false;
     track._fallbackStep = 0;
-    track._recovering = false;
     track._altTried = false;
     track._blobTried = false;
     lastKnownPosition = { id: track.id, seconds: 0, at: Date.now() };
@@ -4261,7 +4311,7 @@
           const playPromise = inPlayer.play();
           if (playPromise && playPromise.catch) {
             playPromise.catch((err) => {
-              if (S.queue[S.currentIndex] !== track || userIntentionalPause || inPlayer.dataset.trackId !== track.id) return;
+              if (abortSignal.aborted || S.queue[S.currentIndex] !== track || userIntentionalPause || inPlayer.dataset.trackId !== track.id) return;
               if (err.name !== 'AbortError') {
                 console.warn('inPlayer play error:', err);
                 if (fromEnded) {
@@ -4292,7 +4342,7 @@
           const playPromise = inPlayer.play();
           if (playPromise && playPromise.catch) {
             playPromise.catch((err) => {
-              if (S.queue[S.currentIndex] !== track || userIntentionalPause ||
+              if (abortSignal.aborted || S.queue[S.currentIndex] !== track || userIntentionalPause ||
                   inPlayer.dataset.trackId !== track.id || inPlayer.src !== assignedSource) return;
               if (err.name !== 'AbortError') {
                 console.warn('inPlayer play error:', err);
@@ -4314,7 +4364,7 @@
       }
 
       S.isPlaying = true;
-      updatePlayPauseIcons(true);
+      updatePlayPauseIcons(true, !shouldCrossfade && inPlayer.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
 
       // Si el proxy tarda, salta al relay directo en cuanto resuelva. Se hace
       // DESPUÉS del play() síncrono y de marcar S.isPlaying: no bloquea el gesto
@@ -4446,6 +4496,7 @@
     clearEndOfTrackTimer();
     clearAutoPlayRetry();
     pendingStreamRecovery = null;
+    streamRecovery = null;
     pendingYtStart = null;
     pauseAudioKeepAlive();
     // Si se pausa en pleno fundido, se cierra ya y la interfaz pasa a la pista
@@ -4511,6 +4562,10 @@
       return;
     }
     if (isYtMode) {
+      if (pendingYtRequest && pendingYtRequest.track === S.currentTrack) {
+        playWithYouTubeEngine(pendingYtRequest.track, pendingYtRequest.start);
+        return;
+      }
       if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
         try { ytPlayer.playVideo(); } catch {}
         S.isPlaying = true;
@@ -4521,6 +4576,11 @@
     }
     const p = getActivePlayer();
     if (p) {
+      if (p.error && S.queue[S.currentIndex]) {
+        S.isPlaying = true;
+        handleStreamFailure(S.queue[S.currentIndex], p);
+        return;
+      }
       if (!p.src || p.src === '' || p.src === window.location.href) {
         if (S.currentIndex >= 0 && S.queue[S.currentIndex]) {
           playTrack(S.currentIndex, true);

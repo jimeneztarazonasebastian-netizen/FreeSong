@@ -1,6 +1,6 @@
 # Pendientes de FreeSong
 
-Estado al 28 de noviembre de 2026. La web y la PWA usan la versión 3.9.57
+Estado al 29 de noviembre de 2026. La web y la PWA usan la versión 3.9.58
 y la descarga del IPA sigue en 3.9.56. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
@@ -18,10 +18,16 @@ decisiones y las comprobaciones de revisiones anteriores.
   disponibilidad, tiempo al primer segmento y duración. [Resultados](docs/fuentes-render-2026-11-28.md)
 - [x] Medir el arranque en frío del servicio de Render. Respondió en 16,63 s.
   [Registro de arranque](docs/fuentes-render-2026-11-28.md#arranque-en-frío-y-diagnóstico-adicional)
+- [x] Medir el primer audio en frío con «Numb» y el fundido a «Peligrosa»
+  con la PWA oculta. «Numb» empezó a reproducirse en 29,94 s en Chrome.
+  [Medición de la cola](docs/fuentes-render-2026-11-28.md#cola-numb--peligrosa-con-la-pwa-oculta)
 - [x] Añadir respaldos verificados para «Numb» y «Peligrosa» en la web y
   el mezclador, y excluir Audius de la precarga de YouTube.
-- [ ] Repetir la muestra en otro horario y medir el primer segmento con
-  Render en reposo y las fuentes disponibles. Comprobar la cancelación de
+- [x] Adelantar el despertar de Render al abrir la PWA de iPhone con
+  crossfade activado. Mantener el inicio HLS dentro del toque de Play.
+- [x] Mantener el estado de carga durante la recuperación y respetar la
+  pausa ante respuestas tardías del respaldo de YouTube.
+- [ ] Repetir la muestra en otro horario. Comprobar la cancelación de
   inicios y las dos sesiones simultáneas en un entorno de prueba.
 - [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.56.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
