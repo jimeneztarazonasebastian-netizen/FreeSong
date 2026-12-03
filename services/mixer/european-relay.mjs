@@ -12,6 +12,18 @@ const audioFormats = [
   ['140', 'audio/mp4'], ['139', 'audio/mp4'], ['141', 'audio/mp4'],
   ['251', 'audio/webm'], ['250', 'audio/webm'], ['249', 'audio/webm']
 ];
+const redirectStatuses = [301, 302, 303, 307, 308];
+
+function requestIssue(error, signal) {
+  if (signal.aborted) return signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled';
+  const code = error.cause?.code ?? error.code;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'dns';
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') return 'timeout';
+  if (/^(?:ERR_TLS_|ERR_SSL_|CERT_|SELF_SIGNED_|UNABLE_TO_VERIFY_|DEPTH_ZERO_)/.test(code ?? '')) return 'tls';
+  if (['ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET'].includes(code)) return 'network';
+  if (error instanceof SyntaxError) return 'format';
+  return 'unavailable';
+}
 
 function mediaUrl(value, relay, base = relay.origin) {
   if (typeof value !== 'string' || !value) return null;
@@ -28,7 +40,7 @@ async function probeAudio(url, relay, expectedType, signal) {
   const headers = { 'User-Agent': relayUserAgent, Origin: relayPlaybackOrigin, Range: 'bytes=0-1023' };
   for (let redirects = 0; redirects <= 2; redirects++) {
     const response = await fetch(url, { headers, signal, redirect: 'manual' });
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
+    if (redirectStatuses.includes(response.status)) {
       void response.body?.cancel().catch(() => {});
       url = mediaUrl(response.headers.get('location'), relay, url);
       if (!url) return 'media_redirect';
@@ -66,11 +78,11 @@ async function resolveAudio(id, relay, signal) {
   let stage = 'metadata';
   try {
     const response = await fetch(`${relay.origin}/api/v1/videos/${encodeURIComponent(id)}?local=true`, {
-      headers: { 'User-Agent': relayUserAgent, Accept: 'application/json' }, signal, redirect: 'error'
+      headers: { 'User-Agent': relayUserAgent, Accept: 'application/json' }, signal, redirect: 'manual'
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      return { issue: `metadata_${response.status}` };
+      return { issue: redirectStatuses.includes(response.status) ? 'metadata_redirect' : `metadata_${response.status}` };
     }
     const data = await response.json();
     if (data?.videoId !== id || !Array.isArray(data.adaptiveFormats)) return { issue: 'metadata_format' };
@@ -97,17 +109,25 @@ async function resolveAudio(id, relay, signal) {
     // Mantener el código histórico que consume el puente de diagnóstico.
     return { issue: mediaIssue ?? 'metadata_no_aac' };
   } catch (error) {
-    return { issue: `${stage}_${error.name === 'TimeoutError' ? 'timeout' : 'unavailable'}` };
+    return { issue: `${stage}_${requestIssue(error, signal)}` };
   }
 }
 
-export async function resolveMixerRelayAudio(id, deadline) {
-  const primary = await resolveAudio(id, europeanRelay, AbortSignal.any([deadline, AbortSignal.timeout(5500)]));
+export async function resolveMixerRelayAudio(id, deadline, reportAttempt) {
+  const attempt = async (videoId, relay, timeout, optionalSignal) => {
+    const signals = [deadline, AbortSignal.timeout(timeout)];
+    if (optionalSignal) signals.push(optionalSignal);
+    const result = await resolveAudio(videoId, relay, AbortSignal.any(signals));
+    reportAttempt?.({ relay: relay.kind, album: videoId !== id, issue: result.issue ?? null });
+    return result;
+  };
+  const primary = await attempt(id, europeanRelay, 5500);
   if (primary.url) return primary;
+  if (deadline.aborted) return primary;
 
-  const fallback = resolveAudio(id, usRelay, AbortSignal.any([deadline, AbortSignal.timeout(3500)]));
+  const fallback = attempt(id, usRelay, 3500);
   const alternateId = verifiedRecordingAlternate(id);
-  if (!alternateId || deadline.aborted || primary.issue?.endsWith('_429')) {
+  if (!alternateId) {
     const original = await fallback;
     return original.url ? { ...original, relayIssue: primary.issue } : primary;
   }
@@ -115,13 +135,15 @@ export async function resolveMixerRelayAudio(id, deadline) {
   // Compartir el plazo de arranque entre el segundo relay y el audio de álbum.
   // El videoclip conserva prioridad si el segundo relay consigue reproducirlo.
   const alternateAbort = new AbortController();
-  const alternate = resolveAudio(alternateId, europeanRelay,
-    AbortSignal.any([deadline, AbortSignal.timeout(5500), alternateAbort.signal]));
+  const alternate = primary.issue?.endsWith('_429') ? null : attempt(alternateId, europeanRelay, 3500, alternateAbort.signal);
   const original = await fallback;
   if (original.url) {
     alternateAbort.abort();
     return { ...original, relayIssue: primary.issue };
   }
   const album = await alternate;
-  return album.url ? { ...album, alternateId, relayIssue: primary.issue } : primary;
+  if (album?.url) return { ...album, alternateId, relayIssue: primary.issue };
+  if (deadline.aborted || original.issue?.endsWith('_429')) return primary;
+  const albumFallback = await attempt(alternateId, usRelay, 2500);
+  return albumFallback.url ? { ...albumFallback, alternateId, relayIssue: primary.issue } : primary;
 }

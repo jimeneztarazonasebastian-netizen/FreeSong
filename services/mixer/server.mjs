@@ -74,12 +74,13 @@ async function audioSource(track, signal) {
   const audius = audiusId.exec(track.id);
   if (audius) return { kind: 'audius', url: await audiusSource(audius[1], signal) };
   let relayIssue;
+  const relayAttempts = [];
   // Resolver desde el mismo host que consume el audio. La ruta de Vercel
   // permanece como respaldo, pero no debe ser la única fuente del mezclador.
   if (process.env.RESOLVE_ON_HOST !== '0') {
     // Acotar toda la resolución para dejar margen a la creación de sesión de Vercel.
     const deadline = sourceTimeout(10_500, signal);
-    const relay = await resolveMixerRelayAudio(track.id, deadline);
+    const relay = await resolveMixerRelayAudio(track.id, deadline, attempt => relayAttempts.push(attempt));
     if (relay.url) return relay;
     relayIssue = relay.issue;
     try {
@@ -123,7 +124,7 @@ async function audioSource(track, signal) {
     source.searchParams.set('artist', artist);
     source.searchParams.set('dur', String(Math.round(seconds)));
   }
-  return { kind: 'proxy', url: source.href, relayIssue };
+  return { kind: 'proxy', url: source.href, relayIssue, relayAttempts };
 }
 
 async function requestBody(req) {
@@ -196,7 +197,8 @@ async function startRender(tracks, seconds, segmentSeconds, retained, limits) {
   const render = { directory, tracks, inputs, segmentSeconds, status: 'preparing',
     sources: inputs.map(source => source.kind), trackDurations: inputs.map(source => source.duration ?? null),
     ...(inputs.some(source => source.alternateId) ? { sourceAlternates: inputs.map(source => source.alternateId ?? null) } : {}),
-    relayIssues: inputs.map(source => source.relayIssue ?? null) };
+    relayIssues: inputs.map(source => source.relayIssue ?? null),
+    relayAttempts: inputs.map(source => source.relayAttempts ?? []) };
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-filter_complex_threads', '1'];
   for (const source of inputs) {
     if (source.kind === 'relay-eu' || source.kind === 'relay-us') args.push('-user_agent', relayUserAgent, '-headers', `Origin: ${relayPlaybackOrigin}\r\n`,
@@ -332,7 +334,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, experimental: true, sessions: sessions.size,
-      revision: String(process.env.RENDER_GIT_COMMIT || 'local').slice(0, 12), diagnosticsVersion: 4, audius: true, editableMix: true, nativeStart: true });
+      revision: String(process.env.RENDER_GIT_COMMIT || 'local').slice(0, 12), diagnosticsVersion: 5, audius: true, editableMix: true, nativeStart: true });
     if (req.method === 'POST' && url.pathname === '/sessions') {
       if (!authorized(req)) return json(res, 401, { error: 'No autorizado' });
       const data = await requestBody(req);
@@ -412,8 +414,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method !== 'GET') return json(res, 405, { error: 'Método no admitido' });
       if (!match[2]) {
-        const { status, sources, trackDurations, sourceAlternates, relayIssues, failure, upstreamStatus, exitCode, exitSignal } = session.render || { status: 'preparing' };
-        return json(res, 200, { status, sources, trackDurations, sourceAlternates, relayIssues, failure, upstreamStatus, exitCode, exitSignal,
+        const { status, sources, trackDurations, sourceAlternates, relayIssues, relayAttempts, failure, upstreamStatus, exitCode, exitSignal } = session.render || { status: 'preparing' };
+        return json(res, 200, { status, sources, trackDurations, sourceAlternates, relayIssues, relayAttempts, failure, upstreamStatus, exitCode, exitSignal,
           ...(session.continuationStatus && authorized(req) ? { continuationStatus: session.continuationStatus } : {}),
           revision: session.revision, edit: session.edit, ...(session.launchKey ? { tracks: session.tracks } : {}) });
       }

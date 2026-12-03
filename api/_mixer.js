@@ -233,7 +233,7 @@ export async function mixerControl(req, res, url) {
         Number.isFinite(seconds) && seconds > 0 && seconds <= 600 ? seconds : null)
       : undefined;
     const relayIssues = Array.isArray(data.relayIssues)
-      ? data.relayIssues.slice(0, longQueueLimit).map(issue => typeof issue === 'string' && /^(metadata|media)_(\d{3}|format|no_aac|empty|redirect|timeout|unavailable)$/.test(issue) ? issue : null)
+      ? data.relayIssues.slice(0, longQueueLimit).map(issue => typeof issue === 'string' && /^(metadata|media)_(\d{3}|format|no_aac|empty|redirect|timeout|cancelled|dns|tls|network|unavailable)$/.test(issue) ? issue : null)
       : undefined;
     const tracks = Array.isArray(data.tracks) && data.tracks.length <= longQueueLimit && data.tracks.every(track => trackId.test(track?.id || ''))
       ? data.tracks.map(launchTrack) : undefined;

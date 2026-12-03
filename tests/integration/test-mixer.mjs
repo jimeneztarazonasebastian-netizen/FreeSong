@@ -48,15 +48,20 @@ async function verifyMixerRelays() {
 
   let requests;
   let responses;
+  let attempts;
   const fetchStub = mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push({ url: String(url), options });
-    return responses.shift();
+    assert.ok(responses.length, 'Solicitud sin respuesta de prueba');
+    const response = responses.shift();
+    if (response instanceof Error) throw response;
+    return response;
   });
   const logStubs = ['log', 'warn', 'error'].map(method => mock.method(console, method, () => {}));
   async function resolveFrom(id, ...fixtures) {
     requests = [];
     responses = fixtures;
-    const result = await resolveMixerRelayAudio(id, AbortSignal.timeout(10_500));
+    attempts = [];
+    const result = await resolveMixerRelayAudio(id, AbortSignal.timeout(10_500), attempt => attempts.push(attempt));
     assert.equal(responses.length, 0);
     return result;
   }
@@ -65,7 +70,7 @@ async function verifyMixerRelays() {
     const result = await resolveFrom(trackId, metadataWithAlternative(), redirect(companion), audio());
     assert.deepEqual(result, { kind: 'relay-eu', url: media, duration: 321.326 });
     assert.deepEqual(requests.map(request => request.url), [relay + '/api/v1/videos/' + trackId + '?local=true', media, companion]);
-    assert.equal(requests[0].options.redirect, 'error');
+    assert.equal(requests[0].options.redirect, 'manual');
     for (const { options } of requests.slice(1)) {
       assert.equal(options.redirect, 'manual');
       assert.deepEqual(options.headers, { 'User-Agent': relayUserAgent, Origin: relayPlaybackOrigin, Range: 'bytes=0-1023' });
@@ -113,6 +118,13 @@ async function verifyMixerRelays() {
     assert.equal(requests.length, 3);
     assert.deepEqual(await resolveFrom(trackId, metadata(trackId), forbidden(), forbidden()), { issue: 'media_403' });
     assert.deepEqual(await resolveFrom(trackId, forbidden(), forbidden()), { issue: 'metadata_403' });
+    const networkError = new TypeError('test-only-url', { cause: { code: 'ECONNRESET' } });
+    assert.deepEqual(await resolveFrom(trackId, redirect('https://example.invalid/api'), networkError),
+      { issue: 'metadata_redirect' });
+    assert.deepEqual(attempts, [
+      { relay: 'relay-eu', album: false, issue: 'metadata_redirect' },
+      { relay: 'relay-us', album: false, issue: 'metadata_network' }
+    ]);
 
     const sabr = () => metadata(fallbackTrackId, relay + '/companion/sabr-segment');
     assert.deepEqual(await resolveFrom(fallbackTrackId, sabr(), metadata(fallbackTrackId, usMedia), redirect(usCompanion), audio()),
@@ -144,14 +156,23 @@ async function verifyMixerRelays() {
       `${relay}/api/v1/videos/${numbAlbum}?local=true`,
       albumMedia
     ]);
-    assert.deepEqual(await resolveFrom(numbVideo, unavailableVideo(), unavailableVideo(), metadata(numbAlbum, albumMedia), forbidden()),
+    assert.deepEqual(await resolveFrom(numbVideo, unavailableVideo(), unavailableVideo(), metadata(numbAlbum, albumMedia), forbidden(), forbidden()),
       { issue: 'metadata_no_aac' });
+    for (const [video, album] of [[numbVideo, numbAlbum], ['3Z8vF0Ppwa4', 'o_ROEXRusYA']]) {
+      assert.deepEqual(await resolveFrom(video, networkError, forbidden(), networkError, metadata(album, usMedia), audio()), {
+        kind: 'relay-us', url: usMedia, duration: 241.5, alternateId: album, relayIssue: 'metadata_network'
+      });
+      assert.equal(requests[3].url, `${usRelay}/api/v1/videos/${album}?local=true`);
+    }
+    const rateLimited = () => new Response(null, { status: 429 });
+    assert.deepEqual(await resolveFrom(numbVideo, rateLimited(), rateLimited()), { issue: 'metadata_429' });
+    assert.equal(requests.length, 2);
     for (const stub of logStubs) assert.equal(stub.mock.callCount(), 0);
   } finally {
     fetchStub.mock.restore();
     for (const stub of logStubs) stub.mock.restore();
   }
-  console.log('MIXER RELAY OK: AAC y Opus, rangos, redirecciones y respaldo verificado de Meteora');
+  console.log('MIXER RELAY OK: AAC y Opus, rangos, redirecciones y respaldo de ambos álbumes en los dos relays');
 }
 
 await verifyMixerRelays();
