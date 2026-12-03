@@ -213,3 +213,20 @@ devolvió 502 a los **17,07 s**. El control verifica que Render
 publica los segmentos de 3 s y muestra que el inicio sigue siendo
 intermitente en producción. Sigue pendiente verificar el fundido de
 esta revisión con el iPhone bloqueado.
+
+## Revisión de las fuentes de Numb y Peligrosa del 3 de diciembre
+
+- `2ce3854` permite probar las publicaciones de *Meteora* y *EL COMIENZO*
+  en ambos relays. Los cuatro intentos por pista fallaron en Render con
+  `metadata_network`, incluso para los IDs originales. La PWA obtuvo 502
+  a los **13,84 s** con la página oculta desde Play.
+- `1860b23` reintenta un fallo de conexión con un socket IPv4 nuevo, dentro
+  del plazo original. Ese transporte obtuvo MP4 válido en un rango de
+  1.024 bytes para ambas pistas desde la red local. Desde Render, las
+  conexiones también fallaron con IPv4 y el proxy de respaldo no entregó
+  audio. La solicitud directa devolvió 502 a los **9,68 s**.
+- Con `1860b23` en Render Free, la PWA 3.9.58 volvió a recibir 502 a los
+  **14,08 s**. La página se ocultó inmediatamente después del toque y
+  «Numb» quedó en 0:00. Se cerró cada sesión de prueba. Sigue pendiente el
+  fundido de estas dos canciones en producción. La prueba local del
+  mezclador pasó **30:08**, diez fundidos y una única URL HLS.
