@@ -177,3 +177,28 @@ audio mayores a 1 ms ni ventanas de silencio en el fundido. La PWA
 terminó con cero descargas y cero fragmentos en la caché offline. Chrome
 emitió avisos de carga y siguió avanzando sin pausas. La comprobación
 del bloqueo físico de iOS sigue pendiente.
+
+## Play inmediato del 3 de diciembre
+
+La PWA 3.9.58 verificó que Render estaba dormido. Se tocó Play en cuanto
+apareció el reproductor, con «Numb» y «Peligrosa» en cola, y se simuló
+el bloqueo ocultando la página. Desde la solicitud de audio, Render
+respondió en **9,89 s** y el inicio HLS devolvió **HTTP 502 a los 21,93 s**.
+La reproducción quedó en 0:00. La espera de audio de este intento se
+registró como un fallo.
+
+Un reintento en caliente también devolvió 502, en **10,29 s**. Render
+registró `metadata_unavailable` para ambos IDs, pasó por el proxy de
+respaldo y el codificador informó `source_unavailable`. Los relays
+entregaron audio verificable para ambas pistas desde la red de prueba.
+Esto deja identificada la etapa del fallo y muestra que la disponibilidad
+depende de la red de origen. Las sesiones de prueba se cerraron.
+
+Se redujeron a **3 s** los segmentos del flujo nativo que comienza al tocar
+Play. El reemplazo de una cola usa la misma segmentación y conserva unos
+12 s de audio preparado antes de sustituir el render. En dos ensayos
+locales por configuración, con fuentes a velocidad de reproducción y
+fundido de 6 s, el primer segmento se publicó en **9,17 s** con segmentos
+de 3 s y en **10,20 s** con segmentos de 4 s. Esa diferencia mide el
+codificador. La prueba local de cola larga conservó la URL y decodificó
+30:08 de audio con diez fundidos.

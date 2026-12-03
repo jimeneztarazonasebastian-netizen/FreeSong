@@ -15,6 +15,9 @@ const backend = process.env.AUDIO_BACKEND || 'https://freesong-pied.vercel.app';
 const sessions = new Map();
 const maxContinuationTracks = 12;
 const maxContinuationSeconds = 45 * 60;
+const nativeSegmentSeconds = 3;
+const manualSegmentSeconds = 4;
+const replacementHeadroomSeconds = 12;
 let replacementInFlight = null;
 const authorized = req => {
   const a = Buffer.from(req.headers.authorization || '');
@@ -155,7 +158,7 @@ async function verifyContinuationProxy(source, signal) {
   if (!playable) throw new Error('La pista de continuación no entregó audio');
 }
 
-async function startRender(tracks, seconds, retained, limits) {
+async function startRender(tracks, seconds, segmentSeconds, retained, limits) {
   const resolveSource = async (track, index) => {
     if (retained?.tracks[index]?.id === track.id && retained.inputs[index]) return retained.inputs[index];
     const source = await audioSource(track, limits?.signal);
@@ -190,7 +193,7 @@ async function startRender(tracks, seconds, retained, limits) {
     tracks = tracks.slice(0, inputs.length);
   }
   const directory = await mkdtemp(join(tmpdir(), 'freesong-mix-'));
-  const render = { directory, tracks, inputs, status: 'preparing',
+  const render = { directory, tracks, inputs, segmentSeconds, status: 'preparing',
     sources: inputs.map(source => source.kind), trackDurations: inputs.map(source => source.duration ?? null),
     ...(inputs.some(source => source.alternateId) ? { sourceAlternates: inputs.map(source => source.alternateId ?? null) } : {}),
     relayIssues: inputs.map(source => source.relayIssue ?? null) };
@@ -209,7 +212,7 @@ async function startRender(tracks, seconds, retained, limits) {
   args.push('-filter_complex', filters.join(';'), '-map', `[${previous}]`, '-vn', '-c:a', 'aac', '-b:a', '128k');
   if (limits) args.push('-t', String(maxContinuationSeconds));
   args.push(
-    '-threads', '1', '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'event', '-hls_flags', 'temp_file',
+    '-threads', '1', '-f', 'hls', '-hls_time', String(segmentSeconds), '-hls_playlist_type', 'event', '-hls_flags', 'temp_file',
     '-hls_segment_filename', join(directory, 'segment-%05d.ts'), join(directory, 'index.m3u8'));
   render.process = spawn(process.env.FFMPEG_PATH || 'ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
   render.exited = new Promise(resolve => render.process.once('close', resolve));
@@ -253,8 +256,10 @@ async function replaceRender(session, tracks, edit, minimum, automatic) {
   let candidate;
   let checked = 0;
   try {
+    if (!old) return;
+    const extraSegments = Math.ceil(replacementHeadroomSeconds / old.segmentSeconds);
     const limits = session.continuationStatus ? { minimum, active, signal: session.abort.signal } : null;
-    candidate = await startRender(tracks, session.seconds, old, limits);
+    candidate = await startRender(tracks, session.seconds, old.segmentSeconds, old, limits);
     if (!candidate) return;
     session.candidate = candidate;
     if (!automatic) deadline = Date.now() + 35_000;
@@ -266,7 +271,7 @@ async function replaceRender(session, tracks, edit, minimum, automatic) {
       const published = session.published;
       // Keep startup headroom in the replacement before retiring the old encoder.
       const previousEnd = automatic ? current?.entries.length : published;
-      const hasHeadroom = next && (next.entries.length >= previousEnd + 3 ||
+      const hasHeadroom = next && (next.entries.length >= previousEnd + extraSegments ||
         (next.ended && next.entries.length > previousEnd));
       if (current && (!automatic || current.ended) && hasHeadroom) {
         if (!await identicalSegments(old, candidate, current.entries, next.entries, checked, published)) {
@@ -364,7 +369,7 @@ const server = http.createServer(async (req, res) => {
         published: 0, startedAt: null, endPublished: false, render: null, revision: 0, edit: null };
       sessions.set(id, session);
       try {
-        session.render = await startRender(tracks, seconds);
+        session.render = await startRender(tracks, seconds, requestedId ? nativeSegmentSeconds : manualSegmentSeconds);
         if (sessions.get(id) !== session) {
           await discardRender(session.render);
           return json(res, 404, { error: 'Sesión caducada' });

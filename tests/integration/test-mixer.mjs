@@ -328,6 +328,8 @@ try {
     body: JSON.stringify({ part: 0, tracks: tracks(ids) }) });
   const segmentUrl = name => new URL(name, base + editable.playlist);
   const original = await waitFor(list, text => text.includes('segment-00004.ts'));
+  const firstManualDuration = Number(original.match(/^#EXTINF:([\d.]+),/m)?.[1]);
+  assert.ok(Math.abs(firstManualDuration - 4) < 0.05, 'El segmento manual debe mantener aproximadamente cuatro segundos de audio');
   assert.doesNotMatch(original, /segment-00007|#EXT-X-ENDLIST/);
   assert.equal((await fetch(segmentUrl('segment-00007.ts'))).status, 404);
   const segment = async name => Buffer.from(await (await fetch(segmentUrl(name))).arrayBuffer());
@@ -391,6 +393,8 @@ try {
   assert.ok(['two', 'three'].includes(nativeState.tracks[1].id));
   const initial = await waitFor(async () => (await fetch(base + native.playlist)).text(), text => text.includes('segment-00000.ts'));
   assert.match(initial, /^#EXTM3U/);
+  const firstNativeDuration = Number(initial.match(/^#EXTINF:([\d.]+),/m)?.[1]);
+  assert.ok(Math.abs(firstNativeDuration - 3) < 0.05, 'El primer segmento nativo debe contener aproximadamente tres segundos de audio');
   const nativeSegment = await fetch(new URL('segment-00000.ts', base + native.playlist));
   assert.equal(nativeSegment.status, 200);
   assert.ok((await nativeSegment.arrayBuffer()).byteLength > 0);
