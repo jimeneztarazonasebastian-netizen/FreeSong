@@ -202,3 +202,14 @@ fundido de 6 s, el primer segmento se publicó en **9,17 s** con segmentos
 de 3 s y en **10,20 s** con segmentos de 4 s. Esa diferencia mide el
 codificador. La prueba local de cola larga conservó la URL y decodificó
 30:08 de audio con diez fundidos.
+
+Con `a780384` activo en Render, «Numb» → «Peligrosa» volvió a devolver
+502 en **9,55 s** con el mismo diagnóstico de fuentes. La solicitud
+directa a los IDs de los dos álbumes también devolvió 502 en **12,20 s**.
+El inicio HLS con «Xsetra - Fragments» → «Overkill» (Audius) obtuvo una
+redirección en **4,75 s** y un primer segmento de **3,02 s** con HTTP 200.
+Al repetir esa cola desde la PWA con la página oculta, el inicio
+devolvió 502 a los **17,07 s**. El control verifica que Render
+publica los segmentos de 3 s y muestra que el inicio sigue siendo
+intermitente en producción. Sigue pendiente verificar el fundido de
+esta revisión con el iPhone bloqueado.
