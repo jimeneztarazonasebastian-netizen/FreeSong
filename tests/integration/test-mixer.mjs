@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
 import { spawn, execFileSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { idleSessionMs, publishManifest, sessionExpired } from '../../services/mixer/hls.mjs';
 import { mock } from 'node:test';
@@ -49,6 +51,8 @@ async function verifyMixerRelays() {
   let requests;
   let responses;
   let attempts;
+  let ipv4Requests;
+  const ipv4Fixtures = [];
   const fetchStub = mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push({ url: String(url), options });
     assert.ok(responses.length, 'Solicitud sin respuesta de prueba');
@@ -56,13 +60,26 @@ async function verifyMixerRelays() {
     if (response instanceof Error) throw response;
     return response;
   });
+  const ipv4Stub = mock.method(https, 'get', (url, options, receive) => {
+    ipv4Requests.push({ url: String(url), options });
+    const request = new EventEmitter();
+    queueMicrotask(async () => {
+      const fixture = ipv4Fixtures.shift();
+      if (!fixture) return request.emit('error', Object.assign(new Error('Socket cerrado'), { code: 'ECONNRESET' }));
+      const body = Readable.from([Buffer.from(await fixture.arrayBuffer())]);
+      receive(Object.assign(body, { statusCode: fixture.status, headers: Object.fromEntries(fixture.headers) }));
+    });
+    return request;
+  });
   const logStubs = ['log', 'warn', 'error'].map(method => mock.method(console, method, () => {}));
   async function resolveFrom(id, ...fixtures) {
     requests = [];
+    ipv4Requests = [];
     responses = fixtures;
     attempts = [];
     const result = await resolveMixerRelayAudio(id, AbortSignal.timeout(10_500), attempt => attempts.push(attempt));
     assert.equal(responses.length, 0);
+    assert.equal(ipv4Fixtures.length, 0);
     return result;
   }
 
@@ -123,8 +140,18 @@ async function verifyMixerRelays() {
       { issue: 'metadata_redirect' });
     assert.deepEqual(attempts, [
       { relay: 'relay-eu', album: false, issue: 'metadata_redirect' },
-      { relay: 'relay-us', album: false, issue: 'metadata_network' }
+      { relay: 'relay-us', album: false, issue: 'metadata_network' },
+      { relay: 'relay-us', album: false, ipv4: true, issue: 'metadata_network' }
     ]);
+    ipv4Fixtures.push(metadata(trackId), redirect(companion), audio());
+    assert.deepEqual(await resolveFrom(trackId, networkError), { kind: 'relay-eu', url: media, duration: 321.326 });
+    assert.deepEqual(ipv4Requests.map(request => request.url), [`${relay}/api/v1/videos/${trackId}?local=true`, media, companion]);
+    for (const { options } of ipv4Requests) {
+      assert.equal(options.family, 4);
+      assert.equal(options.agent, false);
+      assert.equal(options.headers['Accept-Encoding'], 'identity');
+      assert.equal(options.signal, requests[0].options.signal);
+    }
 
     const sabr = () => metadata(fallbackTrackId, relay + '/companion/sabr-segment');
     assert.deepEqual(await resolveFrom(fallbackTrackId, sabr(), metadata(fallbackTrackId, usMedia), redirect(usCompanion), audio()),
@@ -170,6 +197,7 @@ async function verifyMixerRelays() {
     for (const stub of logStubs) assert.equal(stub.mock.callCount(), 0);
   } finally {
     fetchStub.mock.restore();
+    ipv4Stub.mock.restore();
     for (const stub of logStubs) stub.mock.restore();
   }
   console.log('MIXER RELAY OK: AAC y Opus, rangos, redirecciones y respaldo de ambos álbumes en los dos relays');

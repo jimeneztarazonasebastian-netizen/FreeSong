@@ -1,3 +1,5 @@
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import { verifiedRecordingAlternate } from './recording-alternates.mjs';
 
 const europeanRelay = {
@@ -25,6 +27,20 @@ function requestIssue(error, signal) {
   return 'unavailable';
 }
 
+function fetchRelayIPv4(url, { headers, signal }) {
+  return new Promise((resolve, reject) => {
+    const request = https.get(url, {
+      family: 4, agent: false, signal, headers: { ...headers, 'Accept-Encoding': 'identity' }
+    }, response => {
+      const status = response.statusCode;
+      const hasBody = ![204, 205, 304].includes(status);
+      if (!hasBody) response.resume();
+      resolve(new Response(hasBody ? Readable.toWeb(response) : null, { status, headers: response.headers }));
+    });
+    request.once('error', reject);
+  });
+}
+
 function mediaUrl(value, relay, base = relay.origin) {
   if (typeof value !== 'string' || !value) return null;
   try {
@@ -36,10 +52,10 @@ function mediaUrl(value, relay, base = relay.origin) {
   return null;
 }
 
-async function probeAudio(url, relay, expectedType, signal) {
+async function probeAudio(url, relay, expectedType, signal, request) {
   const headers = { 'User-Agent': relayUserAgent, Origin: relayPlaybackOrigin, Range: 'bytes=0-1023' };
   for (let redirects = 0; redirects <= 2; redirects++) {
-    const response = await fetch(url, { headers, signal, redirect: 'manual' });
+    const response = await request(url, { headers, signal, redirect: 'manual' });
     if (redirectStatuses.includes(response.status)) {
       void response.body?.cancel().catch(() => {});
       url = mediaUrl(response.headers.get('location'), relay, url);
@@ -74,10 +90,10 @@ async function probeAudio(url, relay, expectedType, signal) {
   return 'media_redirect';
 }
 
-async function resolveAudio(id, relay, signal) {
+async function resolveAudio(id, relay, signal, request) {
   let stage = 'metadata';
   try {
-    const response = await fetch(`${relay.origin}/api/v1/videos/${encodeURIComponent(id)}?local=true`, {
+    const response = await request(`${relay.origin}/api/v1/videos/${encodeURIComponent(id)}?local=true`, {
       headers: { 'User-Agent': relayUserAgent, Accept: 'application/json' }, signal, redirect: 'manual'
     });
     if (!response.ok) {
@@ -95,7 +111,7 @@ async function resolveAudio(id, relay, signal) {
       if (!url || url.origin !== relay.origin || attemptedUrls.has(url.href)) continue;
       attemptedUrls.add(url.href);
       stage = 'media';
-      const issue = await probeAudio(url, relay, type, signal);
+      const issue = await probeAudio(url, relay, type, signal, request);
       if (issue === 'media_429') return { issue };
       if (issue) {
         mediaIssue ??= issue;
@@ -117,9 +133,16 @@ export async function resolveMixerRelayAudio(id, deadline, reportAttempt) {
   const attempt = async (videoId, relay, timeout, optionalSignal) => {
     const signals = [deadline, AbortSignal.timeout(timeout)];
     if (optionalSignal) signals.push(optionalSignal);
-    const result = await resolveAudio(videoId, relay, AbortSignal.any(signals));
-    reportAttempt?.({ relay: relay.kind, album: videoId !== id, issue: result.issue ?? null });
-    return result;
+    const signal = AbortSignal.any(signals);
+    const album = videoId !== id;
+    const result = await resolveAudio(videoId, relay, signal, fetch);
+    reportAttempt?.({ relay: relay.kind, album, issue: result.issue ?? null });
+    if (album || signal.aborted || !result.issue?.endsWith('_network')) return result;
+
+    // Reintentar un fallo de conexión con otro socket dentro del mismo plazo.
+    const retry = await resolveAudio(videoId, relay, signal, fetchRelayIPv4);
+    reportAttempt?.({ relay: relay.kind, album, ipv4: true, issue: retry.issue ?? null });
+    return retry.url || retry.issue?.endsWith('_429') ? retry : result;
   };
   const primary = await attempt(id, europeanRelay, 5500);
   if (primary.url) return primary;
