@@ -17,9 +17,15 @@ const DEFAULT_INSTANCES = ['https://eu.yt.chocolatemoo53.com', 'https://yt.choco
 function configuredInstances() {
   const fromEnv = String(process.env.INVIDIOUS_INSTANCES || '')
     .split(',')
-    .map((s) => s.trim().replace(/\/+$/, ''))
-    .filter((s) => /^https?:\/\//.test(s));
-  return fromEnv.length ? fromEnv : DEFAULT_INSTANCES;
+    .map((value) => {
+      try {
+        const url = new URL(value.trim());
+        if (url.protocol === 'https:' && !url.username && !url.password &&
+            url.pathname === '/' && !url.search && !url.hash) return url.origin;
+      } catch {}
+      return null;
+    }).filter(Boolean);
+  return fromEnv.length ? [...new Set(fromEnv)] : DEFAULT_INSTANCES;
 }
 
 const RESOLVE_TIMEOUT_MS = 4000;
@@ -74,19 +80,17 @@ function hostOf(base) {
 
 const AUDIO_ITAGS = new Set(['139', '140', '141', '249', '250', '251']);
 
-// Invidious puede responder con segmentos SABR (`/companion/sabr-segment`),
-// que no son un archivo reproducible (devuelven una página HTML con captcha),
-// o con URLs de googlevideo que desde Vercel responden 403. Ninguna sirve.
-function isPlayableUrl(url) {
-  if (!url) return false;
+export function relayMediaUrl(value, relay, from = relay) {
+  if (typeof value !== 'string' || !value) return null;
   try {
-    const u = new URL(url);
-    if (/\/companion\/sabr-segment$/i.test(u.pathname)) return false;
-    if (/googlevideo\.com$/i.test(u.host)) return false;
-    return true;
-  } catch {
-    return false;
-  }
+    const url = new URL(value, from);
+    const companion = (relay === DEFAULT_INSTANCES[0] && /^eu\.yt-comp\d+\.chocolatemoo53\.com$/.test(url.hostname)) ||
+      (relay === DEFAULT_INSTANCES[1] && /^yt-comp\d+\.chocolatemoo53\.com$/.test(url.hostname));
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.hash &&
+        (url.origin === relay || (companion && !url.port)) &&
+        /^\/(?:companion\/)?videoplayback$/.test(url.pathname)) return url;
+  } catch {}
+  return null;
 }
 
 // Invidious no siempre incluye `mimeType`, así que el tipo se deduce del itag o
@@ -125,12 +129,15 @@ async function resolveFrom(base, videoId, wantedItag) {
   try {
     res = await fetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS)
+      signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS), redirect: 'error'
     });
   } catch (e) {
     throw fault(`sin respuesta (${e.message})`);
   }
-  if (!res.ok) throw fault(`HTTP ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw fault(`HTTP ${res.status}`);
+  }
 
   let data;
   try {
@@ -140,6 +147,7 @@ async function resolveFrom(base, videoId, wantedItag) {
   }
   if (!data || typeof data !== 'object') throw fault('respuesta vacía');
   if (data.error) throw videoError(String(data.error));
+  if (data.videoId && data.videoId !== videoId) throw videoError('la instancia devolvió otro identificador');
 
   const formats = (data.adaptiveFormats || []).filter(isAudioFormat);
   if (!formats.length) throw videoError('sin formatos de audio');
@@ -152,18 +160,12 @@ async function resolveFrom(base, videoId, wantedItag) {
     formats.find((f) => /^audio\/mp4/.test(mimeOf(f))),
     ...formats
   ].filter(Boolean);
-  const fmt = ordered.find((f) => isPlayableUrl(f.url));
-  if (!fmt) throw videoError('la instancia solo entrega audio SABR');
-
-  return {
-    url: fmt.url,
-    ua: UA,
-    itag: fmt.itag,
-    mimeType: mimeOf(fmt),
-    size: sizeOf(fmt),
-    noCookie: true,
-    relay: base
-  };
+  for (const fmt of ordered) {
+    const url = relayMediaUrl(fmt.url, base);
+    if (url) return { url: url.href, ua: UA, itag: fmt.itag, mimeType: mimeOf(fmt),
+      size: sizeOf(fmt), noCookie: true, relay: base };
+  }
+  throw videoError('la instancia no entregó una URL de audio admitida');
 }
 
 function fault(message) {

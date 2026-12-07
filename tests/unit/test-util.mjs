@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { rankRadioTracks } from '../../api/queue.js';
+import { normalizeCookieInput } from '../../api/_yt.js';
 
 const source = readFileSync(new URL('../../www/util.js', import.meta.url), 'utf8');
 const sandbox = {
@@ -74,5 +75,18 @@ assert.deepEqual(rankRadioTracks(providerOrder, seed.id).map(track => track.id),
   ['seed', 'artist', 'album', 'different', 'same-title']);
 assert.deepEqual(rankRadioTracks(providerOrder.slice(1, 5), 'missing').map(track => track.id),
   ['different', 'duplicate', 'artist', 'album']);
+
+assert.equal(normalizeCookieInput(JSON.stringify({ cookies: [
+  { domain: '.music.youtube.com', name: 'SID', value: 'demo' },
+  { domain: 'notyoutube.com', name: 'SID', value: 'outside' },
+  { name: 'SID', value: 'unknown' }
+] })), 'SID=demo');
+assert.equal(normalizeCookieInput([
+  '# Netscape HTTP Cookie File',
+  '#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tdemo',
+  '.example.test\tTRUE\t/\tTRUE\t0\tHSID\toutside'
+].join('\n')), 'SID=demo');
+assert.equal(normalizeCookieInput('[invalid JSON'), '');
+assert.equal(normalizeCookieInput('SID=demo; HSID=second'), 'SID=demo; HSID=second');
 
 console.log('UTIL OK');

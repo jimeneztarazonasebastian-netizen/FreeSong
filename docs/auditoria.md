@@ -1,5 +1,52 @@
 # Auditoría de FreeSong 3.9.56
 
+## Actualización del 7 de diciembre de 2026 · PWA 3.9.58
+
+**Estado de publicación.** Beta funcional en las rutas verificadas. La
+disponibilidad de audio comercial y la prueba física de iOS siguen siendo
+criterios de salida. La nota de 7,7/10 corresponde a la revisión anterior.
+
+| Comprobación | Resultado |
+| --- | --- |
+| Búsqueda pública | Seis consultas encontraron el título y el artista esperados en el primer resultado. La API respondió en **1,57–2,50 s** y devolvió 19–20 resultados por consulta. Tres primeros resultados eran publicaciones distintas de los IDs de referencia. |
+| «Numb» → «Peligrosa», Render dormido | Render respondió a los **8,41 s** de la solicitud HLS. El arranque devolvió **502 a los 23,63 s**. Las conexiones de los dos relays y sus respaldos fallaron antes de entregar audio. |
+| PWA con Render activo y pistas de Audius | «Off Kilter» empezó a sonar **5,75 s** después de Play. La página se ocultó **26 ms** después del toque. «Jump In» entró con un fundido de **6 s**, una sola llamada a Play, la misma URL HLS, cero pausas y cero descargas. Se comprobaron 18,02 s alrededor del fundido en memoria, sin discontinuidades de audio mayores a 1 ms. |
+| Mezclador con fuentes de prueba | 11 pistas, **30:08** de audio y diez fundidos bajo una URL. El cambio de cola conserva los segmentos ya publicados. |
+| Dependencias | Se actualizaron `minimatch` de **11.0.8** a **11.0.11** y `terser` de **5.51.2** a **5.51.4**. La instalación limpia y `npm audit --audit-level=low` informaron **0 avisos** en el árbol completo. |
+
+La muestra de búsqueda cubrió «Numb», «Peligrosa», «Stereo Love»,
+«Fanática Sensual», «Waka Waka» y «Bohemian Rhapsody». Encontrar una pista
+confirma sus metadatos. La reproducción depende de que una fuente entregue
+la grabación. El relay principal reportó una caída de su API el mismo día.
+Las instancias públicas alternativas evaluadas fallaron o requirieron acceso.
+Audius sirve el catálogo que sus creadores habilitan y no se encontró allí
+una copia oficial verificable de las dos grabaciones solicitadas. Audiomack
+publica ambas y su API de reproducción requiere credenciales OAuth.
+[Incidente del relay](https://status.chocolatemoo53.com/) ·
+[API de Audius](https://docs.audius.co/api/) ·
+[API de Audiomack](https://audiomack.com/data-api/docs)
+
+### Cambios y riesgos abiertos
+
+- Si falla la búsqueda principal, el API devuelve los resultados válidos de
+  la consulta alternativa que ya estaba en curso. Así se conserva la búsqueda
+  y el ID encontrado durante un error transitorio.
+- La API de audio valida HTTPS, origen y ruta al recibir enlaces de los relays
+  y antes de seguir cada redirección. La lista pública de relays descarta
+  valores con credenciales o consultas. El importador y el API solo aceptan
+  cookies de YouTube en exportaciones con dominio.
+- El respaldo HLS heredado y las conexiones de FFmpeg requieren una revisión
+  de redirecciones y tamaño de respuesta independiente. Las dos plazas de
+  Render y la limitación de solicitudes en memoria siguen siendo factores de
+  disponibilidad si se amplía el acceso.
+- El navegador automatizado ocultó la página. Todavía queda por verificar
+  bloqueo, interrupciones y controles del sistema en un iPhone físico. El
+  navegador emitió avisos `stalled` y el reloj de audio siguió avanzando. Hace
+  falta acceso a un catálogo con permiso de mezcla en servidor antes de
+  prometer cobertura para distribución. [Política de YouTube](https://developers.google.com/youtube/terms/developer-policies)
+
+## Revisión anterior del 28 de noviembre
+
 Revisión del 28 de noviembre de 2026 sobre la versión publicada en Vercel y
 Render, el código de la PWA y el IPA compilado por GitHub Actions. La base de
 reproducción es el commit `917847d`. Esta revisión reorganiza los documentos y

@@ -26,7 +26,7 @@
     "js": "node scripts/build-js.mjs",
     "pretest": "npm run js",
     "prestart": "npm run js",
-    "test:integration": "node tests/integration/test-icons.mjs && node tests/integration/test-mixer-bridge.mjs && node tests/integration/test-stream-formats.mjs && node tests/integration/test-stream-ranges.mjs",
+    "test:integration": "node tests/integration/test-icons.mjs && node tests/integration/test-mixer-bridge.mjs && node tests/integration/test-stream-formats.mjs && node tests/integration/test-stream-ranges.mjs && node tests/integration/test-search.mjs",
     "test:browser": "node tests/browser/test-youtube-account.mjs && node tests/browser/test-native-ui.mjs && node tests/browser/test-relay-recovery.mjs && node tests/browser/test-smoke.mjs && node tests/browser/test-crossfade.mjs && node tests/browser/test-swipe-next.mjs && node tests/browser/test-ytfallback.mjs && node tests/browser/test-ios-ended.mjs && node tests/browser/test-ios-background.mjs && node tests/browser/test-download.mjs && node tests/browser/test-diag.mjs && node tests/browser/test-pwa.mjs && node tests/browser/test-layout.mjs",
     "test:mixer": "node tests/integration/test-mixer.mjs"
   },

@@ -1,6 +1,6 @@
 # Pendientes de FreeSong
 
-Estado al 29 de noviembre de 2026. La web y la PWA usan la versión 3.9.58
+Estado al 7 de diciembre de 2026. La web y la PWA usan la versión 3.9.58
 y la descarga del IPA sigue en 3.9.56. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
@@ -29,6 +29,10 @@ decisiones y las comprobaciones de revisiones anteriores.
   pausa ante respuestas tardías del respaldo de YouTube.
 - [ ] Repetir la muestra en otro horario. Comprobar la cancelación de
   inicios y las dos sesiones simultáneas en un entorno de prueba.
+- [ ] Confirmar otra fuente de audio completa para «Numb» y «Peligrosa» que
+  funcione desde Render. La búsqueda de ambas funciona. El último arranque
+  en frío devolvió 502 y el control con dos pistas de Audius completó el
+  fundido con la página oculta. [Mediciones](docs/auditoria.md)
 - [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.56.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.

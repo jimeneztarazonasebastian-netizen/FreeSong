@@ -25,7 +25,17 @@ export default async function handler(req, res) {
     const altPlan = !continuation && isTrackType ? alternateSearchQuery(query) : null;
     const altPromise = altPlan ? startAlternateSearch(altPlan, type) : null;
 
-    const data = await fetchYt('search', body);
+    let data;
+    try {
+      data = await fetchYt('search', body);
+    } catch (error) {
+      // Si la consulta principal falla, conservar los resultados válidos de
+      // la consulta que ya se lanzó en paralelo.
+      const alternate = await altPromise;
+      const items = alternate ? parseShelfItems(alternate.rawItems, type) : [];
+      if (!items.length) throw error;
+      return sendJson(res, { type, items, tracks: items, continuation: alternate.nextToken });
+    }
 
     // Si es continuación
     if (continuation) {

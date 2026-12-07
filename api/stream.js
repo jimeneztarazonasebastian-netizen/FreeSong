@@ -4,7 +4,7 @@
 import { Readable } from 'stream';
 import { fetchYt, getRunsText, normalizeCookieInput, parseDuration } from './_yt.js';
 import { getAudioBuffer, getCookie, resolveMwebAudio } from './_hls.js';
-import { resolveRelayAudio, relayInstances } from './_relay.js';
+import { relayMediaUrl, resolveRelayAudio, relayInstances } from './_relay.js';
 import { verifiedRecordingAlternate } from '../services/mixer/recording-alternates.mjs';
 
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
@@ -248,6 +248,18 @@ function resolveWithClient(client, videoId, wantedItag, audioOnly = false) {
 }
 
 async function openUpstream(target, range) {
+  const mediaUrl = (value, from) => {
+    if (target.relay) return relayMediaUrl(value, target.relay, from);
+    if (!value) return null;
+    try {
+      const url = new URL(value, from);
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash &&
+          url.hostname.endsWith('.googlevideo.com')) return url;
+    } catch {}
+    return null;
+  };
+  let url = mediaUrl(target.url);
+  if (!url) throw new Error('URL de audio no admitida');
   // La URL de MWEB ya va firmada: enviarle la cookie de la cuenta solo la infla.
   const cookies = target.noCookie ? '' : await getVisitorCookies();
   // El timeout solo debe cubrir la espera de cabeceras. Antes abortaba también
@@ -255,30 +267,24 @@ async function openUpstream(target, range) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
-    const resp = await fetch(target.url, {
-      headers: {
-        Range: range,
-        'User-Agent': target.ua,
-        ...(cookies ? { Cookie: cookies } : {})
-      },
-      signal: controller.signal
-    });
-    // Un rango fuera del archivo no es un fallo del proveedor. Buscar otra
-    // fuente o volver al byte cero rompería el seek y las descargas.
-    if (resp.status === 416 && /^bytes \*\/\d+$/.test(resp.headers.get('content-range') || '')) {
-      clearTimeout(timeout);
-      return resp;
+    const headers = { Range: range, 'User-Agent': target.ua, ...(cookies ? { Cookie: cookies } : {}) };
+    for (let redirects = 0; redirects <= 2; redirects++) {
+      const resp = await fetch(url, { headers, signal: controller.signal, redirect: 'manual' });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        void resp.body?.cancel().catch(() => {});
+        url = mediaUrl(resp.headers.get('location'), url);
+        if (!url) throw new Error('Redirección de audio no admitida');
+        continue;
+      }
+      // Conservar el 416 permite que Safari ajuste la posición al final del audio.
+      if (resp.status === 416 && /^bytes \*\/\d+$/.test(resp.headers.get('content-range') || '')) return resp;
+      if ((resp.status === 200 || resp.status === 206) && isMediaType(resp.headers.get('content-type'))) return resp;
+      void resp.body?.cancel().catch(() => {});
+      throw new Error(`upstream status ${resp.status}`);
     }
-    if ((resp.status === 200 || resp.status === 206) && isMediaType(resp.headers.get('content-type'))) {
-      clearTimeout(timeout);
-      return resp;
-    }
+    throw new Error('Demasiadas redirecciones de audio');
+  } finally {
     clearTimeout(timeout);
-    try { await resp.body?.cancel(); } catch {}
-    throw new Error(`upstream status ${resp.status}`);
-  } catch (err) {
-    clearTimeout(timeout);
-    throw err;
   }
 }
 
@@ -357,7 +363,7 @@ async function findInvidiousAlternatives(videoId, title, artist, duration) {
     try {
       const res = await fetch(`${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video`, {
         headers: { 'User-Agent': RELAY_UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3000)
+        signal: AbortSignal.timeout(3000), redirect: 'error'
       });
       if (!res.ok) continue;
       const list = await res.json();

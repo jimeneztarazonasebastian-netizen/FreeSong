@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
+import { normalizeCookieInput } from '../api/_yt.js';
 
 const candidates = [
   process.argv[2],
@@ -23,42 +24,7 @@ if (!file) {
 
 const raw = fs.readFileSync(path.resolve(file), 'utf8');
 
-// Convierte cualquiera de los tres formatos aceptados (header, Netscape, JSON)
-// al string "nombre=valor; nombre=valor" que espera el proxy.
-function normalize(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-
-  if (text.startsWith('[') || text.startsWith('{')) {
-    const data = JSON.parse(text);
-    const list = Array.isArray(data) ? data : (data.cookies || []);
-    const yt = list.filter((c) => c && c.name && c.value && (!c.domain || /youtube\.com$/i.test(c.domain)));
-    return (yt.length ? yt : list)
-      .map((c) => `${c.name}=${c.value}`)
-      .join('; ');
-  }
-
-  if (text.includes('\t')) {
-    const rows = text
-      .split(/\r?\n/)
-      .filter((line) => line && (!line.trim().startsWith('#') || line.startsWith('#HttpOnly_')))
-      .map((line) => {
-        const clean = line.startsWith('#HttpOnly_') ? line.slice('#HttpOnly_'.length) : line;
-        const parts = clean.split('\t');
-        if (parts.length < 7) return null;
-        return { domain: parts[0], name: parts[5], value: parts[6] };
-      })
-      .filter(Boolean);
-
-    const yt = rows.filter((c) => /youtube\.com$/i.test(c.domain));
-    const chosen = yt.length ? yt : rows;
-    return chosen.map((c) => `${c.name}=${c.value}`).join('; ');
-  }
-
-  return text.replace(/\r?\n/g, ' ').trim();
-}
-
-const cookie = normalize(raw);
+const cookie = normalizeCookieInput(raw);
 if (!cookie) {
   console.error('El archivo no contiene cookies válidas.');
   process.exit(1);

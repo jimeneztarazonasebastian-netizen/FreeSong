@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import handler, { parseStreamRange, serveBuffer } from '../../api/stream.js';
+import { relayInstances } from '../../api/_relay.js';
 
 const audio = Buffer.from('0123456789');
 const respond = (raw, full = false, method = 'GET') => serveBuffer(
@@ -48,36 +49,44 @@ assert.equal(nodeRes.headers['Content-Range'], 'bytes */10');
 
 // La ruta completa conserva un 416 del relay, sin descargar otra canción.
 const originalFetch = globalThis.fetch;
+const savedRelays = process.env.INVIDIOUS_INSTANCES;
 let requests = 0;
 try {
+  process.env.INVIDIOUS_INSTANCES = 'https://eu.yt.chocolatemoo53.com';
   globalThis.fetch = async (url) => {
     requests++;
     if (String(url).includes('/api/v1/videos/')) {
-      return Response.json({ adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: 'https://audio.example.test/song.m4a' }] });
+      return Response.json({ adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
     }
-    assert.equal(String(url), 'https://audio.example.test/song.m4a');
+    if (String(url) === 'https://eu.yt.chocolatemoo53.com/videoplayback') {
+      return Response.redirect('https://eu.yt-comp5.chocolatemoo53.com/companion/videoplayback', 302);
+    }
+    assert.equal(String(url), 'https://eu.yt-comp5.chocolatemoo53.com/companion/videoplayback');
     return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */10' } });
   };
   const response = await handler({ method: 'GET', url: '/api/stream?id=range-test-1&itag=140', headers: { range: 'bytes=20-' } });
   assert.equal(response.status, 416);
   assert.equal(response.headers.get('content-range'), 'bytes */10');
-  assert.equal(requests, 2, 'Un rango inválido no debe disparar respaldos externos');
+  assert.equal(requests, 3, 'Un rango inválido no debe disparar respaldos externos');
 } finally {
+  if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
+  else process.env.INVIDIOUS_INSTANCES = savedRelays;
   globalThis.fetch = originalFetch;
 }
 
-const savedRelays = process.env.INVIDIOUS_INSTANCES;
 const requestedHosts = [];
 try {
-  process.env.INVIDIOUS_INSTANCES = 'https://relay-one.test,https://relay-two.test';
+  process.env.INVIDIOUS_INSTANCES = 'https://relay-one.test, https://relay-two.test/, https://relay-two.test, https://test:demo@invalid.test, https://invalid.test/?demo=1, http://invalid.test';
+  assert.deepEqual(relayInstances(), ['https://relay-one.test', 'https://relay-two.test']);
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     requestedHosts.push(url.host + url.pathname);
     if (url.pathname.startsWith('/api/v1/videos/')) {
-      return Response.json({ adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: url.origin + '/audio' }] });
+      return Response.json({ adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
     }
     assert.equal(options.headers.Range, 'bytes=0-1');
-    if (url.hostname === 'relay-one.test') return new Response('No disponible', { status: 403 });
+    assert.equal(options.redirect, 'manual');
+    if (url.hostname === 'relay-one.test') return Response.redirect('https://outside-relays.test/videoplayback', 302);
     assert.equal(url.hostname, 'relay-two.test');
     return new Response('01', { status: 206, headers: { 'Content-Range': 'bytes 0-1/10', 'Content-Type': 'audio/mp4' } });
   };
@@ -85,8 +94,8 @@ try {
   assert.equal(response.status, 206);
   assert.equal(await response.text(), '01');
   assert.deepEqual(requestedHosts, [
-    'relay-one.test/api/v1/videos/relay-fallback', 'relay-one.test/audio',
-    'relay-two.test/api/v1/videos/relay-fallback', 'relay-two.test/audio'
+    'relay-one.test/api/v1/videos/relay-fallback', 'relay-one.test/videoplayback',
+    'relay-two.test/api/v1/videos/relay-fallback', 'relay-two.test/videoplayback'
   ]);
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
@@ -108,10 +117,10 @@ try {
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     numbRequests.push(url.pathname);
-    const id = url.pathname.split('/').at(-1);
+    const id = url.searchParams.get('id') || url.pathname.split('/').at(-1);
     assert.ok(id === numbVideo || id === numbAlbum, 'Solo se prueba la publicación exacta o la del álbum verificado');
     if (url.pathname.startsWith('/api/v1/videos/')) {
-      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: url.origin + '/audio/' + id }] });
+      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback?id=' + id }] });
     }
     if (id === numbVideo && !videoAvailable) return new Response('No disponible', { status: 403 });
     const bytes = id === numbVideo ? 'abcdefghij' : '0123456789';
@@ -127,7 +136,7 @@ try {
   const exact = await numbRange('bytes=0-2', '&title=Numb&artist=Linkin%20Park&dur=187');
   assert.equal(exact.status, 206);
   assert.equal(await exact.text(), 'abc');
-  assert.deepEqual(numbRequests.splice(0), [`/api/v1/videos/${numbVideo}`, `/audio/${numbVideo}`]);
+  assert.deepEqual(numbRequests.splice(0), [`/api/v1/videos/${numbVideo}`, '/videoplayback']);
 
   videoAvailable = false;
   const fallback = await numbRange('bytes=0-2', '&backup=1');
@@ -135,8 +144,8 @@ try {
   assert.equal(fallback.headers.get('content-range'), 'bytes 0-2/10');
   assert.equal(await fallback.text(), '012');
   assert.deepEqual(numbRequests.splice(0), [
-    `/api/v1/videos/${numbVideo}`, `/audio/${numbVideo}`,
-    `/api/v1/videos/${numbAlbum}`, `/audio/${numbAlbum}`
+    `/api/v1/videos/${numbVideo}`, '/videoplayback',
+    `/api/v1/videos/${numbAlbum}`, '/videoplayback'
   ]);
 
   videoAvailable = true;
@@ -147,7 +156,7 @@ try {
   const pastEnd = await numbRange('bytes=20-21');
   assert.equal(pastEnd.status, 416);
   assert.equal(pastEnd.headers.get('content-range'), 'bytes */10');
-  assert.deepEqual(numbRequests, [`/audio/${numbAlbum}`, `/audio/${numbAlbum}`],
+  assert.deepEqual(numbRequests, ['/videoplayback', '/videoplayback'],
     'Los rangos reutilizan el respaldo aunque el videoclip vuelva a responder');
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
