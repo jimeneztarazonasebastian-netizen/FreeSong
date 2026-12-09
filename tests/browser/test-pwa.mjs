@@ -240,7 +240,7 @@ try {
   await page.getByRole('button', { name: 'Reproducir mezcla' }).waitFor();
   assert.equal(wakeAttempts, 3);
   assert.equal(mixesRequested.length, 1, 'Solo se crea una sesión después de confirmar que Render está listo');
-  const swipeQueue = title => page.evaluate(title => {
+  const swipeQueue = (targetPage, title) => targetPage.evaluate(title => {
     const row = [...document.querySelectorAll('[data-queue-idx]')].find(r => r.textContent.includes(title));
     for (const [type, x] of [['touchstart', 40], ['touchmove', 140], ['touchend', 140]]) {
       const event = new Event(type, { bubbles: true, cancelable: true });
@@ -250,7 +250,7 @@ try {
       row.dispatchEvent(event);
     }
   }, title);
-  await swipeQueue('Fourth');
+  await swipeQueue(page, 'Fourth');
   await page.getByRole('button', { name: 'Reproducir mezcla' }).waitFor();
   assert.deepEqual(mixesRequested, [
     ['audius:Track0', 'audius:Track1', 'audius:Track2'],
@@ -271,12 +271,12 @@ try {
     throw error;
   });
   await page.waitForFunction(() => document.getElementById('playerDurTime').textContent === '0:10');
-  await swipeQueue('Fifth');
+  await swipeQueue(page, 'Fifth');
   await page.waitForFunction(() => document.querySelector('#queueMixStatus').textContent.includes('Siguiente actualizada'));
   assert.deepEqual(mixEdits[0], ['audius:Track0', 'audius:Track4', 'audius:Track3']);
   assert.match(await page.locator('#queueMixAudio').getAttribute('src'), /test\.wav$/);
   assert.equal(await page.locator('#playerTitle').textContent(), 'First');
-  await swipeQueue('Third');
+  await swipeQueue(page, 'Third');
   await page.waitForFunction(() => document.querySelector('#queueMixStatus').textContent.includes('después del bloque'));
   assert.match(await page.locator('#queueMixStatus').textContent(), /después del bloque/);
   assert.deepEqual((await page.locator('[data-queue-idx] p.text-white').allTextContents()).slice(0, 4),
@@ -566,15 +566,17 @@ try {
   }));
   const unsuitableThird = { id: 'ThirdTrack0', title: 'Tercera sin duración', artist: 'Prueba', duration: 0 };
   const failedProbeTrack = { id: 'DeadProbe01', title: 'Pista de precarga caída', artist: 'Prueba', duration: 8 };
-  for (const mode of ['cola', 'radio', 'fallo', 'cola-larga']) {
+  for (const mode of ['cola', 'radio', 'fallo', 'cola-larga', 'cola-al-terminar']) {
     const nativePage = await nativeContext.newPage();
-    const long = mode === 'cola-larga';
-    const mixTracks = long ? longQueue.slice(0, 3) : mode === 'radio' ? nativeTracks.slice(0, 1) : nativeTracks;
-    const queue = long ? longQueue : mode === 'cola' ? [...mixTracks, unsuitableThird] : mixTracks;
+    const endsBeforeContinuation = mode === 'cola-al-terminar';
+    const long = mode === 'cola-larga' || endsBeforeContinuation;
+    const continuationTracks = endsBeforeContinuation ? longQueue.slice(0, 5) : longQueue;
+    const mixTracks = long ? continuationTracks.slice(0, 3) : mode === 'radio' ? nativeTracks.slice(0, 1) : nativeTracks;
+    const queue = long ? continuationTracks : mode === 'cola' ? [...mixTracks, unsuitableThird] : mixTracks;
     const fade = long ? 4 : 2;
     const sessionRequests = [];
     const errors = [];
-    let continuationReady = false;
+    let continuationStatus = 'pending';
     let releaseMedia;
     const mediaReady = new Promise(resolve => { releaseMedia = resolve; });
     nativePage.on('pageerror', error => errors.push(error.message));
@@ -640,10 +642,10 @@ try {
         }
         sessionRequests.push([request.method(), url.searchParams.get('session')]);
         if (long) {
-          const tracks = continuationReady ? queue : mixTracks;
+          const tracks = continuationStatus === 'applied' ? queue : mixTracks;
           return route.fulfill({ json: {
-            status: continuationReady ? 'complete' : 'preparing',
-            continuationStatus: continuationReady ? 'applied' : 'pending',
+            status: continuationStatus === 'pending' ? 'preparing' : 'complete',
+            continuationStatus,
             tracks,
             trackDurations: tracks.map(track => track.duration)
           } });
@@ -701,7 +703,37 @@ try {
         'El toque real inicia el HLS audible sin esperar al servidor ni reproducir una pista aparte');
       assert.deepEqual(sessionRequests, [], 'No se necesita un POST ni obtener la sesión para iniciar el elemento de audio');
 
-      if (long) {
+      if (endsBeforeContinuation) {
+        const pendingStatus = nativePage.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.searchParams.get('mixer') === '1' && url.searchParams.get('session') === id;
+        });
+        releaseMedia();
+        assert.equal((await (await pendingStatus).json()).continuationStatus, 'pending');
+        const requestedTrack = queue.at(-1);
+        await nativePage.evaluate(() => {
+          document.getElementById('miniPlayer').click();
+          document.getElementById('tabQueueBtn').click();
+        });
+        await swipeQueue(nativePage, requestedTrack.title);
+        assert.match(await nativePage.locator('#toastNotification').textContent(), /quedará de siguiente/);
+        assert.deepEqual(await nativePage.evaluate(() => window.nativePlayCalls), [expectedPlay],
+          'El gesto pendiente debe dejar sonando el primer bloque');
+        continuationStatus = 'rejected';
+        await nativePage.evaluate(lastOffset => {
+          const audio = document.getElementById('queueMixAudio');
+          Object.defineProperty(audio, 'currentTime', { configurable: true, get: () => lastOffset });
+          audio.dispatchEvent(new Event('timeupdate'));
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+          Object.defineProperty(audio, 'ended', { configurable: true, value: true });
+          audio.dispatchEvent(new Event('ended'));
+        }, (mixTracks.length - 1) * (mixTracks[0].duration - fade) + 1);
+        await nativePage.waitForFunction(() => window.FreeSongDiag.report().playback.engine === 'html');
+        assert.equal(await nativePage.evaluate(() => window.FreeSongDiag.report().playback.track?.id), requestedTrack.id,
+          'Si el bloque termina antes de confirmar la continuación, la pista del gesto debe conservar su turno');
+        console.log('  gesto pendiente conservado al terminar el bloque HLS con la página oculta');
+      } else if (long) {
         await nativePage.evaluate(() => {
           Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
           document.dispatchEvent(new Event('visibilitychange'));
@@ -712,7 +744,7 @@ try {
         });
         releaseMedia();
         assert.equal((await (await pendingStatus).json()).continuationStatus, 'pending');
-        continuationReady = true;
+        continuationStatus = 'applied';
         await nativePage.waitForFunction(count => {
           const state = window.FreeSongDiag.report().playback;
           return state.engine === 'hls-mixer' && state.mixer.tracks === count;

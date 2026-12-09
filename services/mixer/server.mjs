@@ -37,9 +37,10 @@ async function dispose(id) {
   if (!session) return;
   sessions.delete(id);
   session.closed = true;
-  session.abort?.abort();
+  session.abort.abort();
   await Promise.all([discardRender(session.render), discardRender(session.candidate)]);
 }
+const failedStart = session => session.render?.status === 'failed' && session.published === 0 && session.lastSegmentAt == null;
 const sweep = setInterval(() => {
   const now = Date.now();
   for (const [id, session] of sessions) if (sessionExpired(session, now)) dispose(id).catch(() => {});
@@ -159,11 +160,11 @@ async function verifyContinuationProxy(source, signal) {
   if (!playable) throw new Error('La pista de continuación no entregó audio');
 }
 
-async function startRender(tracks, seconds, segmentSeconds, retained, limits) {
+async function startRender(tracks, seconds, segmentSeconds, { retained, limits, signal }) {
   const resolveSource = async (track, index) => {
     if (retained?.tracks[index]?.id === track.id && retained.inputs[index]) return retained.inputs[index];
-    const source = await audioSource(track, limits?.signal);
-    if (limits && source.kind === 'proxy') await verifyContinuationProxy(source, limits.signal);
+    const source = await audioSource(track, signal);
+    if (limits && source.kind === 'proxy') await verifyContinuationProxy(source, signal);
     return source;
   };
   let inputs;
@@ -193,6 +194,7 @@ async function startRender(tracks, seconds, segmentSeconds, retained, limits) {
     if (!limits.active() || inputs.length < limits.minimum) return null;
     tracks = tracks.slice(0, inputs.length);
   }
+  signal.throwIfAborted();
   const directory = await mkdtemp(join(tmpdir(), 'freesong-mix-'));
   const render = { directory, tracks, inputs, segmentSeconds, status: 'preparing',
     sources: inputs.map(source => source.kind), trackDurations: inputs.map(source => source.duration ?? null),
@@ -260,8 +262,8 @@ async function replaceRender(session, tracks, edit, minimum, automatic) {
   try {
     if (!old) return;
     const extraSegments = Math.ceil(replacementHeadroomSeconds / old.segmentSeconds);
-    const limits = session.continuationStatus ? { minimum, active, signal: session.abort.signal } : null;
-    candidate = await startRender(tracks, session.seconds, old.segmentSeconds, old, limits);
+    const limits = session.continuationStatus ? { minimum, active } : null;
+    candidate = await startRender(tracks, session.seconds, old.segmentSeconds, { retained: old, limits, signal: session.abort.signal });
     if (!candidate) return;
     session.candidate = candidate;
     if (!automatic) deadline = Date.now() + 35_000;
@@ -333,7 +335,8 @@ function continueFromSegment(session) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
-    if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, experimental: true, sessions: sessions.size,
+    if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, experimental: true,
+      sessions: [...sessions.values()].filter(session => !failedStart(session)).length,
       revision: String(process.env.RENDER_GIT_COMMIT || 'local').slice(0, 12), diagnosticsVersion: 5, audius: true, editableMix: true, nativeStart: true });
     if (req.method === 'POST' && url.pathname === '/sessions') {
       if (!authorized(req)) return json(res, 401, { error: 'No autorizado' });
@@ -363,21 +366,28 @@ const server = http.createServer(async (req, res) => {
         if (existing.launchKey !== launchKey) return json(res, 409, { error: 'La sesión ya existe con otra mezcla' });
         return createdSession(res, id, existing.editable);
       }
+      if (sessions.size >= 2) {
+        // Conservar el diagnóstico hasta que se necesite reutilizar su plaza.
+        const failed = [...sessions].find(([, session]) => failedStart(session));
+        if (failed) void dispose(failed[0]).catch(() => {});
+      }
       if (sessions.size >= 2) return json(res, 429, { error: 'Límite de sesiones' });
 
       // Reservar antes de esperar I/O para respetar el límite bajo concurrencia.
       const session = { created: Date.now(), editable, seconds, tracks, startAt, launchKey,
-        continuation, continuationStatus: continuation ? 'pending' : null, abort: continuation ? new AbortController() : null,
+        continuation, continuationStatus: continuation ? 'pending' : null, abort: new AbortController(),
         published: 0, startedAt: null, endPublished: false, render: null, revision: 0, edit: null };
       sessions.set(id, session);
       try {
-        session.render = await startRender(tracks, seconds, requestedId ? nativeSegmentSeconds : manualSegmentSeconds);
+        session.render = await startRender(tracks, seconds, requestedId ? nativeSegmentSeconds : manualSegmentSeconds,
+          { signal: session.abort.signal });
         if (sessions.get(id) !== session) {
           await discardRender(session.render);
           return json(res, 404, { error: 'Sesión caducada' });
         }
       } catch {
-        sessions.delete(id);
+        if (sessions.get(id) !== session) return json(res, 404, { error: 'Sesión caducada' });
+        await dispose(id);
         return json(res, 502, { error: 'El proveedor no entregó audio reproducible para una de las pistas.' });
       }
       return createdSession(res, id, editable);
@@ -428,7 +438,9 @@ const server = http.createServer(async (req, res) => {
             render = session.render;
             manifest = await readManifest(render);
           } while (render !== session.render);
+          if (session.closed) return json(res, 404, { error: 'Sesión caducada' });
           bytes = session.editable ? publishManifest(session, manifest) : manifest.text;
+          if (!session.editable) session.published = manifest.entries.length;
           if (session.endPublished) continueFromSegment(session);
         } else {
           if (session.editable && segmentIndex(match[2]) >= session.published) {

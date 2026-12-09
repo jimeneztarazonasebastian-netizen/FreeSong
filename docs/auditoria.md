@@ -1,5 +1,21 @@
 # Auditoría de FreeSong 3.9.56
 
+## Simulaciones del 8 de diciembre de 2026 · PWA 3.9.59
+
+- Un inicio sin audio conservaba su plaza y el reintento recibía HTTP 429.
+  El mezclador reutiliza esa plaza cuando hace falta y conserva los segmentos
+  de la sesión que ya está sonando.
+- Cancelar explícitamente un inicio detiene la consulta a la fuente. Una
+  respuesta tardía del intento antiguo conserva la nueva sesión. Dos
+  solicitudes HLS duplicadas comparten la mezcla si una se desconecta.
+- La PWA conserva la canción deslizada si termina el bloque HLS mientras
+  se prepara la continuación. La simulación oculta la página antes de que
+  termine el bloque y comprueba el siguiente título.
+- Al desconectar YouTube se retiran las copias locales y se espera la
+  respuesta de Google antes de volver a autorizar, con un plazo de diez
+  segundos. La prueba reproduce una revocación demorada con una cuenta
+  simulada.
+
 ## Actualización del 7 de diciembre de 2026 · PWA 3.9.58
 
 **Estado de publicación.** Beta funcional en las rutas verificadas. La

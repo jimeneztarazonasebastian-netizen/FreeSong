@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.58 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.59 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.58';
+  const APP_VERSION = '3.9.59';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -3996,6 +3996,7 @@
     if (!mix?.active) return;
     if (mix.continuation) await readNativeMixTracks(mix);
     if (queueMix !== mix) return;
+    if (mix.pendingNext) queueTrackNext(mix.pendingNext, true);
     const index = S.queue.indexOf(mix.tracks.at(-1));
     stopQueueMix('Terminó el bloque mezclado.');
     if (index >= 0 && index + 1 < S.queue.length) playTrack(index + 1, true, true);

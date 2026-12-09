@@ -113,7 +113,7 @@ try {
           },
           revoke(token, callback) {
             window.gisFixture.revocations.push(token);
-            callback({ successful: true });
+            window.gisFixture.finishRevocation = callback;
           }
         } } };
       `
@@ -234,6 +234,10 @@ try {
       assert.deepEqual(await page.evaluate(() => window.gisFixture.revocations), [token]);
       assert.deepEqual(await storedPlaylists(), [originalList]);
       assert.ok(!await page.locator('#youtubeImportConsent').isChecked());
+      assert.ok(await page.locator('#youtubeImportConsent').isDisabled(),
+        'La cuenta no debe volver a conectarse mientras Google revoca el acceso anterior');
+      await page.evaluate(() => window.gisFixture.finishRevocation({ successful: true }));
+      assert.ok(!await page.locator('#youtubeImportConsent').isDisabled());
       assert.ok(await page.locator('#youtubeConnectBtn').isDisabled());
     }
     assert.deepEqual(errors, []);

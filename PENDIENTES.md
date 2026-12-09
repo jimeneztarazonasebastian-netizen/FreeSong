@@ -1,6 +1,6 @@
 # Pendientes de FreeSong
 
-Estado al 7 de diciembre de 2026. La web y la PWA usan la versión 3.9.58
+Estado al 8 de diciembre de 2026. La web y la PWA usan la versión 3.9.59
 y la descarga del IPA sigue en 3.9.56. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
@@ -11,9 +11,11 @@ decisiones y las comprobaciones de revisiones anteriores.
   inmediatamente tras tocar Play. Confirmar al menos un paso más allá de la
   tercera pista, el fundido y los controles de bloqueo. Repetir con Wi‑Fi,
   datos móviles y Render en reposo. Si falla, guardar el diagnóstico local.
-- [ ] Probar el gesto de poner de siguiente cuando el bloque activo ya está
-  preparado, tanto antes como después de publicar la transición. Verificar
-  que siga sonando la pista actual y que la cola coincida con el resultado.
+- [x] Simular el gesto de poner de siguiente con una transición preparada o
+  ya publicada. La prueba con la PWA oculta conserva la pista elegida cuando
+  termina el bloque y falla la continuación.
+- [ ] Confirmar en el iPhone físico el gesto de poner de siguiente con un
+  bloque activo y comprobar que la canción en curso sigue sonando.
 - [x] Medir 20 pistas variadas en Render y repetir los dos fallos. Registrar
   disponibilidad, tiempo al primer segmento y duración. [Resultados](docs/fuentes-render-2026-11-28.md)
 - [x] Medir el arranque en frío del servicio de Render. Respondió en 16,63 s.
@@ -27,8 +29,9 @@ decisiones y las comprobaciones de revisiones anteriores.
   crossfade activado. Mantener el inicio HLS dentro del toque de Play.
 - [x] Mantener el estado de carga durante la recuperación y respetar la
   pausa ante respuestas tardías del respaldo de YouTube.
-- [ ] Repetir la muestra en otro horario. Comprobar la cancelación de
-  inicios y las dos sesiones simultáneas en un entorno de prueba.
+- [ ] Repetir la muestra de disponibilidad de canciones en otro horario.
+- [x] Simular inicios cancelados, dos sesiones simultáneas y un reintento tras
+  fallar la fuente inicial. La plaza se recupera sin cortar la otra sesión.
 - [ ] Confirmar otra fuente de audio completa para «Numb» y «Peligrosa» que
   funcione desde Render. La búsqueda de ambas funciona. El último arranque
   en frío devolvió 502 y el control con dos pistas de Audius completó el

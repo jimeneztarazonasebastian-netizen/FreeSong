@@ -38,6 +38,7 @@
     let account;
     let job;
     let approval;
+    let revocation;
     let playlists = [];
     let expiration;
 
@@ -50,7 +51,7 @@
     }
 
     function showControls() {
-      const busy = !!job || !!approval;
+      const busy = !!job || !!approval || !!revocation;
       visible('youtubeImportAccount', !!account);
       visible('youtubeImportChannel', !!account);
       visible('youtubeImportConsentWrap', !account && config !== null);
@@ -82,7 +83,7 @@
       job?.abort();
       job = null;
       clearResults();
-      status('');
+      if (!revocation) status('');
     }
 
     async function open() {
@@ -161,7 +162,7 @@
     }
 
     function requestAccess() {
-      if (!config || !oauth || !consent.checked || approval || job) return;
+      if (!config || !oauth || !consent.checked || approval || job || revocation) return;
       const attempt = {};
       approval = attempt;
       const finish = () => {
@@ -256,16 +257,31 @@
       cancel();
       forgetAccount();
       consent.checked = false;
+      if (!token) {
+        showControls();
+        status('Se borraron las copias de este dispositivo.');
+        return;
+      }
+
+      // Google revokes every scope granted to this app. Let the previous
+      // revocation settle before opening a new authorization for the account.
+      const finish = (result) => {
+        if (revocation !== finish) return;
+        clearTimeout(timeout);
+        revocation = null;
+        showControls();
+        const revoked = result?.successful === true;
+        status(revoked ? 'Copias borradas y permiso de Google revocado.' :
+          'Copias borradas. Google no confirmó que revocó el permiso. Puedes quitarlo en la configuración de tu cuenta de Google.', !revoked);
+      };
+      revocation = finish;
+      const timeout = setTimeout(finish, 10_000);
+      status('Copias borradas. Revocando el acceso en Google…');
       showControls();
-      status('Se borraron las copias de este dispositivo.');
-      if (!token) return;
-      const revokeError = () => status('Copias borradas. Si el permiso sigue activo, puedes quitarlo en la configuración de tu cuenta de Google.', true);
       try {
-        oauth.revoke(token, (result) => {
-          if (result?.successful === false && !account) revokeError();
-        });
+        oauth.revoke(token, finish);
       } catch {
-        revokeError();
+        finish();
       }
     }
 

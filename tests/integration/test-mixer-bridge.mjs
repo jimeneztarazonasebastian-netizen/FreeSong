@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mock } from 'node:test';
 import { mixerControl } from '../../api/_mixer.js';
 const originalFetch = globalThis.fetch;
 const originalKey = process.env.MIXER_API_KEY;
 const id = 'a'.repeat(48);
 let forwarded = null;
-async function call(method, origin, body, session, query = {}, headers = {}) {
+async function call(method, origin, body, session, query = {}, headers = {}, observeResponse) {
   const req = { method, body, headers: { origin, 'x-forwarded-for': String(Math.random()), ...headers } };
   let result;
   const responseHeaders = {};
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     setHeader(name, value) { responseHeaders[name] = value; },
     status(code) { this.code = code; return this; },
     end() { result = { code: this.code, headers: responseHeaders }; },
     json(data) { result = { code: this.code, headers: responseHeaders, data }; }
-  };
+  });
+  observeResponse?.(res);
   const url = new URL('https://freesong-pied.vercel.app/api/health?mixer=1');
   if (session) url.searchParams.set('session', session);
   for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -214,7 +216,43 @@ try {
   }]);
   globalThis.fetch = async () => Response.json({ tracks: [{ id: 'wrong', title: 'Unsafe' }] });
   assert.equal((await call('GET', null, null, id)).data.tracks, undefined);
+
+  const nativeRequests = [];
+  const { promise: firstPoll, resolve: markFirstPoll } = Promise.withResolvers();
+  let closedResponse;
+  let firstPollSignal;
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    nativeRequests.push([options.method || 'GET', path]);
+    if (path === '/health') return Response.json({ ok: true, nativeStart: true });
+    if (path === '/sessions') {
+      assert.equal(JSON.parse(options.body).id, id);
+      return Response.json({ id }, { status: 202 });
+    }
+    assert.equal(path, `/sessions/${id}/index.m3u8`);
+    if (!firstPollSignal) {
+      firstPollSignal = options.signal;
+      return new Promise((_, reject) => {
+        firstPollSignal.addEventListener('abort', () => reject(firstPollSignal.reason), { once: true });
+        markFirstPoll();
+      });
+    }
+    return new Response('#EXTM3U\n#EXTINF:3.0,\nsegment-00000.ts\n', {
+      headers: { 'Content-Type': 'application/vnd.apple.mpegurl' }
+    });
+  };
+  const listeners = { 'x-forwarded-for': 'test-cancelling-listener' };
+  const abandoned = call('GET', null, null, id, native, listeners, response => { closedResponse = response; });
+  await Promise.race([firstPoll, abandoned]);
+  assert.ok(firstPollSignal, 'El cliente ya debe estar esperando la primera lista HLS');
+  const duplicate = call('GET', null, null, id, native, listeners);
+  closedResponse.emit('close');
+  assert.equal(firstPollSignal.aborted, true, 'Cerrar el cliente cancela su propia espera');
+  assert.equal(await abandoned, undefined, 'El cliente desconectado deja de recibir respuestas');
+  assert.equal((await duplicate).code, 307, 'La segunda solicitud con el mismo ID conserva la mezcla');
+  assert.equal(nativeRequests.some(([method]) => method === 'DELETE'), false);
   console.log('MIXER INICIO NATIVO OK: segmento antes de redirigir, origen, límite de solicitudes y compatibilidad');
+  console.log('MIXER CANCELACIÓN OK: el inicio desconectado libera su espera y conserva una solicitud duplicada');
 } finally {
   globalThis.fetch = originalFetch;
   if (originalKey === undefined) delete process.env.MIXER_API_KEY;

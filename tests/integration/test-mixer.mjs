@@ -255,8 +255,26 @@ const base = 'http://127.0.0.1:5249';
 // media clock after the continuation has been encoded.
 const clockModule = `data:text/javascript,${encodeURIComponent(`
   const realNow = Date.now.bind(Date);
+  const realFetch = globalThis.fetch;
   let offset = 0;
   Date.now = () => realNow() + offset;
+  globalThis.fetch = (input, options) => {
+    const url = new URL(input);
+    if (url.origin !== 'https://api.audius.co' || url.pathname !== '/v1/tracks/CancelFixture/stream') {
+      return realFetch(input, options);
+    }
+    const { signal } = options;
+    return new Promise((resolve, reject) => {
+      const release = message => {
+        if (message?.type !== 'release-cancelled-source') return;
+        process.off('message', release);
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', () => process.send({ type: 'source-cancelled' }), { once: true });
+      process.on('message', release);
+      process.send({ type: 'source-started' });
+    });
+  };
   process.on('message', message => {
     if (message?.type !== 'clock-offset') return;
     offset = message.offset;
@@ -446,9 +464,50 @@ try {
   assert.ok(Math.abs(firstNativeDuration - 3) < 0.05, 'El primer segmento nativo debe contener aproximadamente tres segundos de audio');
   const nativeSegment = await fetch(new URL('segment-00000.ts', base + native.playlist));
   assert.equal(nativeSegment.status, 200);
-  assert.ok((await nativeSegment.arrayBuffer()).byteLength > 0);
+  const playingBytes = Buffer.from(await nativeSegment.arrayBuffer());
+  assert.ok(playingBytes.length > 0);
+
+  const missingResponse = await nativeRequest(['missing', 'two'], { id: 'd'.repeat(48), radio: false });
+  assert.equal(missingResponse.status, 202);
+  const missing = await missingResponse.json();
+  await waitFor(async () => (await fetch(base + missing.status)).json(), state => state.status === 'failed');
+  assert.equal((await fetch(base + missing.playlist)).status, 502);
+
+  const recoveredResponse = await nativeRequest(['one', 'three'], { id: 'e'.repeat(48), radio: false });
+  assert.equal(recoveredResponse.status, 202, 'Un inicio fallido debe ceder su plaza a un reintento');
+  const recovered = await recoveredResponse.json();
+  assert.equal((await fetch(base + missing.status)).status, 404);
+  const recoveredHealth = await (await fetch(base + '/health')).json();
+  assert.equal(recoveredHealth.sessions, 2, 'Las dos plazas admiten sesiones válidas simultáneas');
+  assert.equal((await nativeRequest(['one', 'two'], { id: 'f'.repeat(48), radio: false })).status, 429);
+  await waitFor(async () => (await fetch(base + recovered.playlist)).text(), text => text.includes('segment-00000.ts'));
+  const stillPlaying = await fetch(new URL('segment-00000.ts', base + native.playlist));
+  assert.equal(stillPlaying.status, 200);
+  assert.deepEqual(Buffer.from(await stillPlaying.arrayBuffer()), playingBytes, 'El reintento conserva el audio de la sesión activa');
+  assert.equal((await fetch(base + recovered.status, { method: 'DELETE', headers })).status, 200);
   assert.equal((await fetch(base + native.status, { method: 'DELETE', headers })).status, 200);
   console.log('MIXER INICIO NATIVO OK: GET válido de HLS, creación concurrente idempotente y cola original conservada');
+  console.log('MIXER CAPACIDAD OK: el inicio fallido deja su plaza sin interrumpir otra sesión');
+
+  const cancelledId = '9'.repeat(48);
+  const receiveFixture = () => once(child, 'message', { signal: AbortSignal.timeout(4000) });
+  const startedSource = receiveFixture();
+  const cancelledRequest = nativeRequest(['audius:CancelFixture', 'two'], { id: cancelledId, radio: false });
+  assert.equal((await startedSource)[0].type, 'source-started');
+
+  const stoppedSource = receiveFixture();
+  const cancelledPath = `${base}/sessions/${cancelledId}`;
+  assert.equal((await fetch(cancelledPath, { method: 'DELETE', headers })).status, 200);
+  assert.equal((await stoppedSource)[0].type, 'source-cancelled');
+
+  const restarted = await nativeRequest(['one', 'two'], { id: cancelledId, radio: false });
+  assert.equal(restarted.status, 202);
+  child.send({ type: 'release-cancelled-source' });
+  assert.equal((await cancelledRequest).status, 404);
+  const restartedState = await (await fetch(cancelledPath)).json();
+  assert.deepEqual(restartedState.tracks.map(track => track.id), ['one', 'two']);
+  assert.equal((await fetch(cancelledPath, { method: 'DELETE', headers })).status, 200);
+  console.log('MIXER CANCELACIÓN OK: detener un inicio cancela la fuente y conserva el nuevo intento');
 
   for (const { id, frequency } of queueTracks) fixtures[id] = tone(frequency, queueTrackSeconds, 'wav', 8000);
   const queueId = 'b'.repeat(48);
