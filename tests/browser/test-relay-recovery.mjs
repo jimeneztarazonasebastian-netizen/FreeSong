@@ -121,6 +121,13 @@ try {
   assert.ok(report.events.some(event => event.name === 'relay-alt' && event.data.videoId === 'recovery-alias'));
 
   await page.locator('#searchInput').fill('Peligrosa');
+  await page.evaluate(() => {
+    document.getElementById('searchResultsList').addEventListener('click', () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, { once: true, capture: true });
+  });
   await page.locator('#searchResultsList').getByText('Peligrosa', { exact: true }).click();
   await page.waitForFunction((id) => Array.from(document.querySelectorAll('audio')).some(audio =>
     !audio.paused && audio.currentTime > 0.5 && audio.currentSrc.endsWith(`/audio/${id}.m4a`)), peligrosaAlbum, { timeout: 22000 });
@@ -132,6 +139,11 @@ try {
   const playback = await page.evaluate(() => window.FreeSongDiag.report().playback);
   assert.equal(playback.track?.id, peligrosa.id, 'Mantiene la pista original en la cola y en la interfaz');
   assert.equal(playback.ytMode, false);
+  await page.evaluate(() => {
+    delete document.hidden;
+    delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await page.locator('#searchInput').fill('Overkill Rubberband$');
   await page.locator('#searchResultsList [data-search-idx="0"] [data-vid="audius:abc123"]').waitFor();
   assert.equal(await page.locator('#searchResultsList [data-vid="audius:def456"]').count(), 0);

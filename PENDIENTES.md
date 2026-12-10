@@ -1,6 +1,6 @@
 # Pendientes de FreeSong
 
-Estado al 10 de diciembre de 2026. La web y la PWA usan la versión 3.9.60.
+Estado al 10 de diciembre de 2026. La web y la PWA usan la versión 3.9.61.
 La descarga del IPA corresponde a 3.9.59, compilación 130. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
@@ -29,13 +29,15 @@ decisiones y las comprobaciones de revisiones anteriores.
   crossfade activado. Mantener el inicio HLS dentro del toque de Play.
 - [x] Mantener el estado de carga durante la recuperación y respetar la
   pausa ante respuestas tardías del respaldo de YouTube.
-- [ ] Repetir la muestra de disponibilidad de canciones en otro horario.
+- [x] Repetir la muestra de disponibilidad de canciones en otro horario y
+  medir el arranque desde Buscar. [Resultados de las 20 canciones y «Peligrosa»](docs/prueba-reproduccion-2026-12-10.md)
 - [x] Simular inicios cancelados, dos sesiones simultáneas y un reintento tras
   fallar la fuente inicial. La plaza se recupera sin cortar la otra sesión.
 - [ ] Confirmar otra fuente de audio completa para «Numb» y «Peligrosa» que
-  funcione desde Render. La búsqueda de ambas funciona. El último arranque
-  en frío devolvió 502 y el control con dos pistas de Audius completó el
-  fundido con la página oculta. [Mediciones](docs/auditoria.md)
+  funcione desde Render. El arranque en frío documentado en la auditoría
+  devolvió 502. El 10 de diciembre se completó el fundido en dos pruebas
+  posteriores y la disponibilidad siguió variando entre intentos.
+  [Mediciones](docs/prueba-reproduccion-2026-12-10.md)
 - [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.59, compilación 130.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.

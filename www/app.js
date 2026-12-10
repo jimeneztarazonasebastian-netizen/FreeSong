@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.60 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.61 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.60';
+  const APP_VERSION = '3.9.61';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -1376,10 +1376,16 @@
     streamRecovery = recovery;
 
     try {
+      // Un fallo definitivo antes del primer segundo deja el deck sin audio.
+      // Si el usuario eligió esa pista, prueba sus respaldos en el mismo deck.
+      const canRetrySelectedStart = () => manuallySelectedTrack === track &&
+        !isDownloaded(track.id) && navigator.onLine !== false &&
+        [2, 3, 4].includes(player.error?.code) &&
+        (player.currentTime || 0) < 1 && lastKnownSecondsFor(track.id) < 1;
       const canRecover = () => {
         if (streamRecovery !== recovery || S.queue[S.currentIndex] !== track || signal?.aborted ||
-            userIntentionalPause || isYtMode || player !== getActivePlayer() || player.src !== src) return false;
-        if (isIOSDevice && isBackground()) {
+            queueMix?.active || userIntentionalPause || isYtMode || player !== getActivePlayer() || player.src !== src) return false;
+        if (isIOSDevice && isBackground() && !canRetrySelectedStart()) {
           pendingStreamRecovery = { trackId: track.id, seconds: lastKnownSecondsFor(track.id), at: Date.now() };
           return false;
         }
@@ -1444,10 +1450,8 @@
         delete track._relayExpires;
       }
 
-      // Con la pantalla bloqueada iOS no permite abrir una fuente nueva sin
-      // gesto. Cambiar `src` en ese momento deja la app en silencio y en 0:00.
-      // Se guarda la posición y se recupera al volver a primer plano.
-      if (isIOSDevice && isBackground()) {
+      // Una pista que ya avanzó conserva la fuente y la posición al bloquear.
+      if (isIOSDevice && isBackground() && !canRetrySelectedStart()) {
         // Un error definitivo antes de arrancar no debe congelar la cola.
         // Un corte de una pista avanzada conserva su posición para recuperar.
         if (resumeAt < 1 && player.error && [2, 3, 4].includes(player.error.code)) {
