@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.59 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.60 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.59';
+  const APP_VERSION = '3.9.60';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -1679,6 +1679,33 @@
   let pendingStartId = '';
 
   audioDecks.forEach((deck, idx) => {
+    let bufferingTimer = null;
+    const clearBufferingTimer = () => {
+      clearTimeout(bufferingTimer);
+      bufferingTimer = null;
+    };
+    const watchBuffering = () => {
+      const track = S.queue[S.currentIndex];
+      const canRecover = () => track && S.queue[S.currentIndex] === track && idx === activeDeckIdx &&
+        !nativeAudio && !isYtMode && !queueMix?.active && !isCrossfading && !isTransitioningTrack &&
+        S.isPlaying && !userIntentionalPause && !deck.paused && !deck.ended && !deck.seeking &&
+        !isAudiusTrack(track) && deck.currentTime > 0.5 && deck.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+      if (bufferingTimer !== null || !canRecover()) return;
+      const position = deck.currentTime;
+      const src = deck.src;
+      bufferingTimer = setTimeout(() => {
+        bufferingTimer = null;
+        if (deck.src !== src || !canRecover()) return;
+        if (Math.abs(deck.currentTime - position) > 0.1) {
+          watchBuffering();
+          return;
+        }
+        handleStreamFailure(track, deck);
+      }, 9000);
+    };
+    for (const event of ['playing', 'pause', 'ended', 'emptied', 'seeking', 'error']) {
+      deck.addEventListener(event, clearBufferingTimer);
+    }
     deck.addEventListener('loadstart', () => {
       if (queueMix?.active) return;
       if (idx === activeDeckIdx && S.isPlaying) {
@@ -1690,6 +1717,7 @@
       if (isYtMode || queueMix?.active) return;
       if (idx === activeDeckIdx && S.isPlaying) {
         updatePlayPauseIcons(true, true);
+        watchBuffering();
       }
     });
 
@@ -1894,9 +1922,7 @@
       }
     });
 
-    deck.addEventListener('stalled', () => {
-      // Buffering de audio
-    });
+    deck.addEventListener('stalled', watchBuffering);
 
     ['ratechange', 'seeked'].forEach((event) => {
       deck.addEventListener(event, () => {
@@ -2755,21 +2781,26 @@
     });
   }
 
-  async function fetchRecommendationData(url, timeout) {
+  async function fetchTimedJson(url, timeout, signal) {
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error('No se pudieron cargar las recomendaciones');
+      if (!response.ok) throw new Error('El catálogo no respondió');
       return await response.json();
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
     }
   }
 
   function parseAudiusSearchTracks(data) {
     return (Array.isArray(data?.data) ? data.data : [])
-      .filter((track) => track?.is_streamable === true && /^[A-Za-z0-9]{1,32}$/.test(track.id || ''))
+      .filter((track) => track?.is_streamable === true && !track.is_stream_gated && track.access?.stream !== false &&
+        /^[A-Za-z0-9]{1,32}$/.test(track.id || ''))
       .map((track) => {
         const duration = Number(track.duration) || 0;
         return {
@@ -2789,7 +2820,7 @@
     const entry = { expires: Date.now() + 5 * 60_000 };
     entry.promise = (async () => {
       if (!isAudiusTrack(track)) {
-        const radio = await fetchRecommendationData(
+        const radio = await fetchTimedJson(
           `/api/queue?id=${encodeURIComponent(track.id)}`, 5000
         ).catch(() => null);
         const tracks = uniqueRecommendationTracks(track, Array.isArray(radio?.tracks) ? radio.tracks : []);
@@ -2801,7 +2832,7 @@
       const search = isAudiusTrack(track)
         ? 'https://api.audius.co/v1/tracks/search?' + new URLSearchParams({ query: artist, app_name: 'FreeSong', limit: '15' })
         : `/api/search?type=songs&q=${encodeURIComponent(artist)}`;
-      const data = await fetchRecommendationData(search, 3500);
+      const data = await fetchTimedJson(search, 3500);
       const candidates = isAudiusTrack(track)
         ? parseAudiusSearchTracks(data)
         : (Array.isArray(data?.tracks) ? data.tracks : []);
@@ -8535,6 +8566,10 @@
       const suggestionToken = ++suggestionRequestToken;
 
       if (!q) {
+        searchRequestToken++;
+        searchAbortController?.abort();
+        currentSearchResults = [];
+        S.searchContinuation = null;
         if (suggestionsDropdown) suggestionsDropdown.classList.add('hidden');
         results.classList.add('hidden');
         if (resultsList) resultsList.innerHTML = '';
@@ -8608,14 +8643,7 @@
 
     clearBtn.addEventListener('click', () => {
       input.value = '';
-      clearBtn.classList.add('hidden');
-      suggestionsDropdown?.classList.add('hidden');
-      results.classList.add('hidden');
-      if (resultsList) resultsList.innerHTML = '';
-      if (genresWrap) genresWrap.classList.remove('hidden');
-      $('searchDiscoverWrap')?.classList.remove('hidden');
-      renderSearchContinue();
-      renderRecentSearches();
+      input.dispatchEvent(new Event('input'));
       input.focus();
     });
 
@@ -8642,6 +8670,40 @@
         executeSearch(q, false);
       });
     });
+  }
+
+  async function readSearchPage(query, type, continuation, signal) {
+    const audiusUrl = 'https://api.audius.co/v1/tracks/search?' + new URLSearchParams({ query, app_name: 'FreeSong', limit: '20' });
+    if (type === 'audius') return { items: parseAudiusSearchTracks(await fetchTimedJson(audiusUrl, 8000, signal)) };
+
+    const params = new URLSearchParams({ q: query, type });
+    if (continuation) params.set('continuation', continuation);
+    let page;
+    let catalogError;
+    try {
+      page = await fetchTimedJson('/api/search?' + params, 12000, signal);
+      if (!Array.isArray(page?.items || page?.tracks)) throw new Error('Respuesta de búsqueda incompleta');
+    } catch (error) {
+      if (type !== 'songs' || continuation || signal?.aborted) throw error;
+      catalogError = error;
+      page = { items: [] };
+    }
+    if (type !== 'songs' || continuation) return page;
+    const original = page.items || page.tracks;
+    const words = normalizeRecommendationText(query).split(' ').filter(Boolean);
+    const matches = track => {
+      const tokens = new Set(normalizeRecommendationText(track.title + ' ' + track.artist).split(' '));
+      return words.length > 0 && words.every(word => tokens.has(word));
+    };
+    if (original.slice(0, 5).some(matches)) return page;
+    try {
+      const extra = parseAudiusSearchTracks(await fetchTimedJson(audiusUrl, 2800, signal)).filter(matches);
+      if (extra.length) return { ...page, items: [...extra, ...original] };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
+    if (catalogError) throw catalogError;
+    return page;
   }
 
   async function executeSearch(query, isContinuation = false) {
@@ -8690,22 +8752,7 @@
 
     try {
       const searchType = S.searchType || 'songs';
-      let url = `/api/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(searchType)}`;
-      if (isContinuation && S.searchContinuation) {
-        url += `&continuation=${encodeURIComponent(S.searchContinuation)}`;
-      }
-
-      if (searchType === 'audius') {
-        url = 'https://api.audius.co/v1/tracks/search?' + new URLSearchParams({ query, app_name: 'FreeSong', limit: '20' });
-      }
-      const res = await fetch(url, {
-        signal: isContinuation ? undefined : searchAbortController.signal
-      });
-      const data = await res.json();
-      if (searchType === 'audius') {
-        if (!res.ok || !Array.isArray(data.data)) throw new Error('Audius no respondió a la búsqueda');
-        data.items = parseAudiusSearchTracks(data);
-      }
+      const data = await readSearchPage(query, searchType, isContinuation && S.searchContinuation, searchAbortController.signal);
 
       // Una respuesta de una búsqueda anterior (incluida una continuación) no
       // debe mezclarse con los resultados de la consulta actual.
@@ -8713,7 +8760,7 @@
 
       // Si el usuario sigue escribiendo, descarta esta respuesta.
       const currentInput = $('searchInput');
-      if (!isContinuation && currentInput && currentInput.value.trim() !== String(query).trim()) return;
+      if (currentInput && currentInput.value.trim() !== String(query).trim()) return;
 
       S.searchContinuation = data.continuation || null;
 
@@ -8924,12 +8971,14 @@
       }
 
     } catch (err) {
-      // Una búsqueda cancelada por otra más nueva no es un error.
-      if (err && err.name === 'AbortError') return;
-      if (!isContinuation && resultsList) {
-        resultsList.innerHTML = '<div class="text-center py-12 text-zinc-500 text-sm">Error al realizar la búsqueda</div>';
+      if (requestToken !== searchRequestToken || $('searchInput')?.value.trim() !== String(query).trim()) return;
+      const box = isContinuation ? loadMoreWrap : resultsList;
+      if (box) {
+        box.classList.remove('hidden');
+        box.innerHTML = '<p class="text-center text-sm text-zinc-400">El catálogo no respondió.</p><button type="button" class="px-5 py-2 text-emerald-400 font-bold">Reintentar búsqueda</button>';
+        box.querySelector('button').addEventListener('click', () => executeSearch(query, isContinuation), { once: true });
       }
-      if (loadMoreWrap) loadMoreWrap.classList.add('hidden');
+      if (!isContinuation) loadMoreWrap?.classList.add('hidden');
     }
   }
 

@@ -29,10 +29,12 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const json = (route, value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
   const audio = route => route.fulfill({ contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' }, body: wav });
+  let catalogAvailable = false;
   await page.route('**/*', (route, request) => {
     const url = new URL(request.url());
     if (url.origin === base) {
       if (url.pathname === '/api/search') {
+        if (url.searchParams.get('q') === 'reintento' && !catalogAvailable) return json(route, { items: [], error: 'upstream' }, 503);
         const selected = url.searchParams.get('q') === 'Peligrosa' ? peligrosa : track;
         return json(route, { tracks: [selected], items: [selected] });
       }
@@ -47,6 +49,10 @@ try {
       if (url.pathname.startsWith('/api/')) return json(route, { tracks: [], shelves: [], queries: [] });
       return route.continue();
     }
+    if (url.origin === 'https://api.audius.co') return json(route, { data: [
+      { id: 'abc123', title: 'Overkill', user: { name: 'Rubberband$' }, is_streamable: true, duration: 291 },
+      { id: 'def456', title: 'Overkill', user: { name: 'Otro artista' }, is_streamable: true }
+    ] });
     if (url.origin === primaryRelay || url.origin === relay) {
       if (url.pathname === '/api/v1/search') {
         if (url.searchParams.get('q')?.startsWith('Peligrosa ')) {
@@ -95,7 +101,18 @@ try {
   await page.waitForFunction(() => Array.from(document.querySelectorAll('audio')).some(a => !a.paused && a.currentTime > 0.7 && a.src.includes('/audio/recovery-1-aac48.m4a')));
   assert.equal(checkedPrimaryAudio, true, 'Los metadatos válidos no bastan si el relay no entrega audio');
   failed = true;
-  await page.evaluate(() => Array.from(document.querySelectorAll('audio')).find(a => !a.paused && a.currentTime > 0.5).dispatchEvent(new Event('error')));
+  await page.evaluate(() => {
+    const deck = Array.from(document.querySelectorAll('audio')).find(a => !a.paused && a.currentTime > 0.5);
+    const src = deck.src;
+    const position = deck.currentTime;
+    const clock = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+    const ready = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'readyState');
+    Object.defineProperties(deck, {
+      currentTime: { configurable: true, get() { return this.src === src ? position : clock.get.call(this); }, set: clock.set },
+      readyState: { configurable: true, get() { return this.src === src ? 2 : ready.get.call(this); } }
+    });
+    deck.dispatchEvent(new Event('waiting'));
+  });
   await page.waitForFunction(() => Array.from(document.querySelectorAll('audio')).some(a => !a.paused && a.currentTime > 0.5 && a.src.includes('recovery-alias.m4a')), null, { timeout: 22000 });
   assert.equal(aliasRequested, true);
   assert.deepEqual([...new Set(aliasSearches)], [primaryRelay, relay], 'Un relay con versiones ajenas no impide buscar en el segundo');
@@ -115,6 +132,14 @@ try {
   const playback = await page.evaluate(() => window.FreeSongDiag.report().playback);
   assert.equal(playback.track?.id, peligrosa.id, 'Mantiene la pista original en la cola y en la interfaz');
   assert.equal(playback.ytMode, false);
+  await page.locator('#searchInput').fill('Overkill Rubberband$');
+  await page.locator('#searchResultsList [data-search-idx="0"] [data-vid="audius:abc123"]').waitFor();
+  assert.equal(await page.locator('#searchResultsList [data-vid="audius:def456"]').count(), 0);
+  await page.locator('#searchInput').fill('reintento');
+  await page.getByRole('button', { name: 'Reintentar búsqueda' }).waitFor();
+  catalogAvailable = true;
+  await page.getByRole('button', { name: 'Reintentar búsqueda' }).click();
+  await page.locator('#searchResultsList [data-vid="recovery-1"]').waitFor();
   assert.deepEqual(errors, []);
   console.log('RECUPERACIÓN RELAY OK: AAC alternativo, búsqueda por grabación y versión de álbum verificada');
 } finally { await browser?.close(); server.kill(); }
