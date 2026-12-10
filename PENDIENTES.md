@@ -1,7 +1,7 @@
 # Pendientes de FreeSong
 
-Estado al 8 de diciembre de 2026. La web y la PWA usan la versión 3.9.59
-y la descarga del IPA sigue en 3.9.56. La [auditoría](docs/auditoria.md) contiene la nota,
+Estado al 10 de diciembre de 2026. La web, la PWA y la descarga del IPA usan
+la versión 3.9.59. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
 
@@ -36,7 +36,7 @@ decisiones y las comprobaciones de revisiones anteriores.
   funcione desde Render. La búsqueda de ambas funciona. El último arranque
   en frío devolvió 502 y el control con dos pistas de Audius completó el
   fundido con la página oculta. [Mediciones](docs/auditoria.md)
-- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.56.
+- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.59, compilación 130.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.
 - [ ] Probar listas y Me gusta con una cuenta externa. Confirmar que

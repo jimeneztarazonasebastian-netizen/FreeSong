@@ -9,13 +9,14 @@ visual que Spotify en todos los dispositivos y estados.
 
 ## Actualizar el IPA
 
-Desde el iPhone, descarga el [IPA 3.9.56](https://freesong-pied.vercel.app/FreeSong.ipa).
+Desde el iPhone, abre **Ajustes → Acerca de FreeSong → Descargar IPA para iPhone**
+o usa la [descarga directa del IPA 3.9.59](https://freesong-pied.vercel.app/FreeSong.ipa).
 Selecciónalo desde **AltStore → My Apps → + → Descargas** para actualizar la
 instalación con la misma cuenta de Apple. Las bibliotecas de la PWA y del IPA
 son independientes. AltStore firma el IPA para tu cuenta.
 
-El archivo publicado corresponde a la compilación 124 de 3.9.56, con iOS 15
-como versión mínima. [Compilación iOS en GitHub Actions](https://github.com/jimeneztarazonasebastian-netizen/FreeSong/actions/runs/46146976227)
+El archivo publicado corresponde a la compilación 130 de 3.9.59, con iOS 15
+como versión mínima. [Compilación iOS en GitHub Actions](https://github.com/jimeneztarazonasebastian-netizen/FreeSong/actions/runs/48208775448)
 
 La interfaz continúa en `https://freesong-pied.vercel.app`, conservando el origen
 de almacenamiento de la versión anterior. App Bound Domains permite usar el
