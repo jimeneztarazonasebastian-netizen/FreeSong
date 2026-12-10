@@ -528,6 +528,7 @@ async function tryAltCandidates(altIds, itag, range, cacheKey, state, errors) {
         try { await resp.body?.cancel(); } catch {}
         return { ok: false };
       }
+      state.done = true;
       cacheTarget(altKey, target);
       cacheTarget(cacheKey, target);
       return { ok: true, upstream: resp };
@@ -578,13 +579,14 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
     }
   })();
 
-  const altTask = !knownAlternate && (title || artist)
+  const altTask = knownAlternate || title || artist
     ? (async () => {
         // En el precalentamiento no hay usuario esperando; aun así damos una
         // pequeña ventaja al vídeo original por si el relay responde rápido.
-        await delay(prewarm ? 700 : 1200);
+        // Si el original ya falló, iniciar el respaldo sin esperar el margen.
+        await Promise.race([primaryTask, delay(prewarm ? 700 : 1200)]);
         if (state.done) return { ok: false };
-        const altIds = await findInvidiousAlternatives(videoId, title, artist, duration);
+        const altIds = knownAlternate ? [knownAlternate] : await findInvidiousAlternatives(videoId, title, artist, duration);
         if (!altIds.length) {
           errors.push('invidious alt not found');
           return { ok: false };
@@ -595,13 +597,6 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
 
   const winner = await firstSuccess([primaryTask, altTask]);
   if (winner) return { upstream: winner.upstream, errors };
-
-  // Una equivalencia verificada se prueba únicamente si el relay no pudo
-  // servir el original. Se conserva el mismo archivo para los rangos siguientes.
-  if (knownAlternate) {
-    const alternate = await tryAltCandidates([knownAlternate], itag, range, cacheKey, state, errors);
-    if (alternate.ok) return { upstream: alternate.upstream, errors };
-  }
 
   // Un precalentamiento fallido no debe encadenar los respaldos lentos.
   if (prewarm) return { upstream: null, errors };
@@ -805,6 +800,18 @@ export default async function handler(req, res) {
     return new Response(null, { status: 204, headers: cors });
   }
 
+  // Las versiones instaladas del IPA consultan esta ruta para cada ID de la cola.
+  const audiusId = /^audius:([A-Za-z0-9]{1,32})$/.exec(videoId || '')?.[1];
+  if (audiusId && !full && ['GET', 'HEAD'].includes(req.method)) {
+    const location = 'https://api.audius.co/v1/tracks/' + audiusId + '/stream?app_name=FreeSong';
+    if (node) {
+      res.statusCode = 307;
+      res.setHeader('Location', location);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.end();
+    }
+    return new Response(null, { status: 307, headers: { Location: location, 'Cache-Control': 'no-store' } });
+  }
   if (!videoId || !/^[\w-]{6,20}$/.test(videoId)) {
     return json(400, { error: 'Falta el id de la canción o es inválido' });
   }

@@ -104,9 +104,13 @@ try {
 }
 
 const numbVideo = 'kXYiU_JCYtU';
+const audiusStart = await handler({ method: 'GET', url: '/api/stream?id=audius%3A6kPrmyl', headers: { range: 'bytes=0-1023' } });
+assert.equal(audiusStart.status, 307);
+assert.equal(audiusStart.headers.get('location'), 'https://api.audius.co/v1/tracks/6kPrmyl/stream?app_name=FreeSong');
 const numbAlbum = 'u-IcadiJCrE';
 const numbRequests = [];
 let videoAvailable = true;
+let delayedVideo;
 const numbRange = (range, params = '') => handler({
   method: 'GET',
   url: `/api/stream?id=${numbVideo}&itag=140&audio=1${params}`,
@@ -123,6 +127,7 @@ try {
       return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback?id=' + id }] });
     }
     if (id === numbVideo && !videoAvailable) return new Response('No disponible', { status: 403 });
+    if (id === numbVideo && delayedVideo) await delayedVideo;
     const bytes = id === numbVideo ? 'abcdefghij' : '0123456789';
     const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range).map(Number);
     if (start >= bytes.length) {
@@ -158,6 +163,18 @@ try {
   assert.equal(pastEnd.headers.get('content-range'), 'bytes */10');
   assert.deepEqual(numbRequests, ['/videoplayback', '/videoplayback'],
     'Los rangos reutilizan el respaldo aunque el videoclip vuelva a responder');
+
+  let releaseVideo;
+  delayedVideo = new Promise(resolve => { releaseVideo = resolve; });
+  try {
+    const fastAlbum = await Promise.race([
+      numbRange('bytes=0-2', '&backup=1'),
+      new Promise((_, reject) => { setTimeout(() => reject(new Error('El original lento impide abrir el álbum')), 6000).unref(); })
+    ]);
+    assert.equal(await fastAlbum.text(), '012');
+  } finally { releaseVideo(); }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await (await numbRange('bytes=3-5')).text(), '345', 'El original tardío no debe cambiar el archivo entre rangos');
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
