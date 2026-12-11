@@ -39,3 +39,15 @@ En Render, 12 de los 20 IDs históricos entregaron audio con señal y siete devo
 En dos pruebas separadas, «Numb» pasó a «Peligrosa» con seis segundos de fundido y un solo toque. El primer audio tardó 11,33 s en la PWA 3.9.59 y 20,73 s en la 3.9.60. En la segunda prueba se simuló el bloqueo 46 ms después de tocar reproducir. El navegador mantuvo el mismo flujo, avanzó hasta el segundo 191 y no hizo descargas ni lecturas de audio sin conexión. Se verificaron 20,99 s de audio continuo alrededor de la transición. Estas pruebas no midieron un arranque en frío confirmado.
 
 Una prueba de reproducción directa con «Peligrosa», con el fundido desactivado, reveló que un fallo de la fuente inicial al bloquear podía hacer que FreeSong saltara a otra canción. La PWA 3.9.61 da a la pista elegida la oportunidad de usar su respaldo en el mismo reproductor. Sigue pendiente la validación en un iPhone físico con Wi‑Fi y datos móviles.
+
+## Comprobaciones del 10 y 11 de diciembre
+
+Se repitió la muestra de Buscar en la 3.9.61 entre los dos días. Se verificó que el reloj avanzaba al menos cuatro segundos en el reproductor asociado al ID elegido. Las 20 canciones aparecieron en primer lugar. Dieciocho arrancaron en el primer intento. «Roar» y «Mi Gente» superaron el límite de 30 s y arrancaron en 5,44 s y 2,66 s al reintentar. «Peligrosa», medida aparte, arrancó en 4,87 s.
+
+En reproducción directa de «Peligrosa» se ocultó la PWA 28 ms después del toque. Arrancó en 8,44 s y conservó la misma pista hasta el segundo 133,74 de 134,93. En el mezclador también se observó un HTTP 502 al preparar esa pista. Un arranque satisfactorio en otra sesión no garantiza la disponibilidad del proveedor.
+
+### Salir de la app en la 3.9.62
+
+La prueba de interrupción de audio con la página oculta falló con el JavaScript publicado en la 3.9.61. En la 3.9.62, el reproductor retomó la misma pista después de dos interrupciones simuladas y respetó la pausa enviada desde la pantalla de bloqueo. Otra prueba hizo fallar tanto la mezcla como la primera fuente de la canción. El respaldo reprodujo la pista elegida con la página oculta. Las comprobaciones automatizadas de web e iOS pasaron para el [cambio de reproducción](https://github.com/jimeneztarazonasebastian-netizen/FreeSong/commit/c192090).
+
+En producción, dos grabaciones guardadas anteriormente arrancaron en 19,35 y 8,58 s y avanzaron otros 15 s después de ocultar la PWA. Para «Numb» seguida de «Peligrosa», la primera solicitud de mezcla recibió HTTP 502. En el segundo intento se simuló el bloqueo 110 ms después del toque. El audio arrancó en 7,51 s, el fundido de 6 s empezó en 181,20 s y el reproductor llegó al segundo 191,45 bajo la misma URL. Se decodificaron 20,99 s alrededor del fundido, sin saltos mayores de 1 ms ni archivos de audio sin conexión. El navegador de prueba emula la visibilidad del iPhone. La suspensión real de iOS requiere validación en el dispositivo.
