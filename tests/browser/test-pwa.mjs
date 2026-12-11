@@ -566,7 +566,7 @@ try {
   }));
   const unsuitableThird = { id: 'ThirdTrack0', title: 'Tercera sin duración', artist: 'Prueba', duration: 0 };
   const failedProbeTrack = { id: 'DeadProbe01', title: 'Pista de precarga caída', artist: 'Prueba', duration: 8 };
-  for (const mode of ['cola', 'radio', 'fallo', 'cola-larga', 'cola-al-terminar']) {
+  for (const mode of ['cola', 'radio', 'fallo', 'fallo-oculto', 'cola-larga', 'cola-al-terminar']) {
     const nativePage = await nativeContext.newPage();
     const endsBeforeContinuation = mode === 'cola-al-terminar';
     const long = mode === 'cola-larga' || endsBeforeContinuation;
@@ -629,6 +629,8 @@ try {
         const url = new URL(request.url());
         if (url.pathname === '/api/stream') {
           if (url.searchParams.get('id') === failedProbeTrack.id) return route.fulfill({ status: 503 });
+          if (mode === 'fallo-oculto' && url.searchParams.get('id') === nativeTracks[0].id &&
+              !url.searchParams.has('backup')) return route.fulfill({ status: 502 });
           return serveSeekableWave(route);
         }
         if (url.pathname === '/api/search' && url.searchParams.get('q') === failedProbeTrack.title) {
@@ -654,7 +656,7 @@ try {
       });
       await nativePage.route('**/api/mixer-start.m3u8?**', async route => {
         await mediaReady;
-        if (mode === 'fallo') return route.fulfill({ status: 503, body: 'Audio no disponible' });
+        if (mode === 'fallo' || mode === 'fallo-oculto') return route.fulfill({ status: 503, body: 'Audio no disponible' });
         return route.fulfill({ status: 307, headers: { Location: base + '/mixer-demo/index.m3u8' } });
       });
       const warmRequest = nativePage.waitForRequest(wakeUrl);
@@ -783,6 +785,18 @@ try {
         assert.ok(sessionRequests.length >= 2 && sessionRequests.every(([method, session]) => method === 'GET' && session === id),
           'Con la pantalla oculta solo se consulta el estado de la misma mezcla');
         console.log('  cola simulada de 30 min: mismo audio, dos cambios de bloque y metadatos de pantalla bloqueada');
+      } else if (mode === 'fallo-oculto') {
+        await nativePage.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        releaseMedia();
+        await nativePage.waitForFunction(id => {
+          const playback = window.FreeSongDiag.report().playback;
+          return playback.engine === 'html' && playback.track?.id === id &&
+            [...document.querySelectorAll('audio')].some(audio => audio.dataset.trackId === id &&
+              audio.src.includes('backup=1') && !audio.paused && audio.currentTime > 0.2);
+        }, queue[0].id, { timeout: 14000 });
       } else if (mode === 'fallo') {
         releaseMedia();
         await nativePage.waitForFunction(id => {
@@ -830,6 +844,16 @@ try {
               report.playback.isPlaying && navigator.mediaSession.playbackState === 'playing' &&
               audio.src === src && !audio.paused && audio.currentTime > time + 0.1;
           }, beforePause, { timeout: 4000 });
+          await nativePage.waitForFunction(time => document.getElementById('queueMixAudio').currentTime > time + 0.7,
+            beforePause.time, { timeout: 4000 });
+          const secondPause = await nativePage.locator('#queueMixAudio').evaluate(audio => {
+            audio.pause();
+            return audio.currentTime;
+          });
+          await nativePage.waitForFunction(({ src, time }) => {
+            const audio = document.getElementById('queueMixAudio');
+            return document.visibilityState === 'hidden' && !audio.paused && audio.src === src && audio.currentTime > time + 0.15;
+          }, { src: beforePause.src, time: secondPause }, { timeout: 4000 });
           const playCalls = await nativePage.evaluate(() => window.nativePlayCalls);
           assert.ok(playCalls.length > 1 && playCalls.every(call =>
             call.id === 'queueMixAudio' && call.src === beforePause.src && !call.muted),

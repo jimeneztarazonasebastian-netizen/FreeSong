@@ -48,7 +48,7 @@ export default async function handler(req, res) {
   return sendJson(res, {
     ok,
     checkedAt: new Date().toISOString(),
-    version: '3.9.61',
+    version: '3.9.62',
     engine: {
       name: 'YouTube Music (InnerTube)',
       reachable,

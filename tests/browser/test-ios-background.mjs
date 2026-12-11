@@ -112,6 +112,8 @@ async function run() {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', userAgent: IOS_UA });
     await context.addInitScript(() => {
       window.testMediaActions = {};
+      const audioSession = Object.assign(new EventTarget(), { state: 'active', type: 'auto' });
+      Object.defineProperty(navigator, 'audioSession', { configurable: true, value: audioSession });
       const original = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
       navigator.mediaSession.setActionHandler = (action, handler) => {
         // Un navegador puede no implementar una de las acciones.
@@ -199,6 +201,26 @@ async function run() {
       return !deck.paused && deck.currentTime > 1.5 && navigator.mediaSession.playbackState === 'playing';
     }, null, { timeout: 3000 });
 
+    // Dos interrupciones de iOS pueden terminar sin que la PWA vuelva a estar visible.
+    for (let i = 0; i < 2; i++) {
+      const position = await page.evaluate(async () => {
+        const deck = document.querySelector('[data-track-id="bg-1"]');
+        const session = navigator.audioSession;
+        session.state = 'interrupted';
+        session.dispatchEvent(new Event('statechange'));
+        const paused = new Promise(resolve => deck.addEventListener('pause', resolve, { once: true }));
+        deck.pause();
+        await paused;
+        const at = deck.currentTime;
+        session.state = 'active';
+        session.dispatchEvent(new Event('statechange'));
+        return { at, src: deck.src };
+      });
+      await page.waitForFunction(({ at, src }) => {
+        const deck = document.querySelector('[data-track-id="bg-1"]');
+        return document.hidden && deck.src === src && !deck.paused && deck.currentTime > at + 0.15;
+      }, position, { timeout: 3000 });
+    }
     // Un pause atrasado de la fuente anterior no puede cambiar a pausado
     // los controles de una canción que sigue sonando.
     const afterStalePause = await page.evaluate(() => {
@@ -283,7 +305,11 @@ async function run() {
     // Pausar desde la pantalla bloqueada debe ser síncrono, sin esperar timers.
     const pausedImmediately = await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      navigator.audioSession.state = 'interrupted';
+      navigator.audioSession.dispatchEvent(new Event('statechange'));
       window.testMediaActions.pause();
+      navigator.audioSession.state = 'active';
+      navigator.audioSession.dispatchEvent(new Event('statechange'));
       return Array.from(document.querySelectorAll('audio')).every((a) => a.paused);
     });
     assert.equal(pausedImmediately, true, 'La pausa con la pantalla bloqueada no debe depender de un fundido con timer');

@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.61 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.9.62 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.61';
+  const APP_VERSION = '3.9.62';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -327,6 +327,7 @@
   let userIntentionalPause = false;
   let recentDeckPause = null;
   let lockedResumeDeck = null;
+  let interruptedDeck = null;
   let isScrubbing = false;
   let streamWatchdogTimer = null;
   let lastSkipTimestamp = 0;
@@ -770,6 +771,7 @@
     }
     const hasPendingRecovery = !!pendingStreamRecovery || !!pendingYtStart;
     if ((!S.isPlaying && !autoPlayBlocked && !hasPendingRecovery) || userIntentionalPause) return;
+    if (isIOSDevice && !isYtMode && navigator.audioSession?.state === 'interrupted') return;
     // Un arranque/recuperación pendiente no puede ejecutarse con la pantalla
     // bloqueada: se resuelve al volver a primer plano (visibilitychange).
     if (isBackground() && hasPendingRecovery) return;
@@ -858,6 +860,19 @@
   window.addEventListener('click', () => { setupAudioSession(); keepAudioAlive(); warmNativeMixLauncher(); });
   navigator.audioSession?.addEventListener?.('statechange', () => {
     if (queueMix?.needsResume && navigator.audioSession.state === 'active') resumeInterruptedMix(queueMix);
+    if (!isIOSDevice || nativeAudio || queueMix?.active || isYtMode) return;
+    const deck = getActivePlayer();
+    if (navigator.audioSession.state === 'interrupted') {
+      if (deck?.src && S.isPlaying && !userIntentionalPause) {
+        interruptedDeck = { deck, src: deck.src, track: S.queue[S.currentIndex] };
+      }
+      return;
+    }
+    const interrupted = interruptedDeck;
+    interruptedDeck = null;
+    if (interrupted && interrupted.deck === deck && interrupted.src === deck.src &&
+        interrupted.track === S.queue[S.currentIndex] && deck?.paused && !deck.error && !deck.ended &&
+        S.isPlaying && !userIntentionalPause) ensurePlaybackAlive();
   });
 
   // --- Motor de Audio YouTube Web (respaldo de escritorio y Android) ---
@@ -1635,10 +1650,10 @@
       if (ap && curTrack && isFinite(ap.currentTime) && ap.currentTime > 0.5) {
         rememberPosition(curTrack.id, ap.currentTime);
       }
-      // Si se bloqueó el teléfono mientras la canción aún cargaba (0:00), iOS
-      // congela la carga. Al volver hay que abrir una fuente nueva, no llamar
-      // play() sobre la conexión muerta.
-      if (curTrack && S.isPlaying && !userIntentionalPause && ap && ap.paused && (ap.currentTime || 0) < 0.5) {
+      // Un deck sano que aún está cargando puede reanudar con su propia fuente.
+      // Solo se aplaza la recuperación si ya hay un error o se usa el iframe.
+      if (curTrack && S.isPlaying && !userIntentionalPause && ap && ap.paused &&
+          (isYtMode || ap.error) && (ap.currentTime || 0) < 0.5) {
         if (isYtMode) {
           pendingYtStart = { trackId: curTrack.id, seconds: lastKnownSecondsFor(curTrack.id), at: Date.now() };
         } else {
@@ -1804,9 +1819,14 @@
         }
 
         if (isIOSDevice && S.isPlaying && !userIntentionalPause && !deck.ended) {
+          if (navigator.audioSession?.state === 'interrupted') {
+            interruptedDeck = { deck, src: deck.src, track: currentTrack };
+            return;
+          }
           if (isBackground()) {
-            if (lockedResumeDeck !== deck && navigator.audioSession?.state !== 'interrupted') {
-              lockedResumeDeck = deck;
+            if (lockedResumeDeck?.deck !== deck || lockedResumeDeck.src !== deck.src ||
+                Math.abs(lockedResumeDeck.position - cur) > 0.5) {
+              lockedResumeDeck = { deck, src: deck.src, position: cur };
               setupAudioSession();
               deck.play().catch(() => {});
             }
@@ -3947,8 +3967,10 @@
     if (!isIOSDevice || queueMix !== mix || !mix?.active || userIntentionalPause ||
         (!mix.needsResume && !S.isPlaying) || !queueMixAudio.paused || queueMixAudio.ended ||
         queueMixAudio.error || navigator.audioSession?.state === 'interrupted' ||
-        mix.resumeAttempt === document.visibilityState) return false;
+        (mix.resumeAttempt === document.visibilityState &&
+         Math.abs(queueMixAudio.currentTime - mix.resumePosition) < 0.5)) return false;
     mix.resumeAttempt = document.visibilityState;
+    mix.resumePosition = queueMixAudio.currentTime;
     setupAudioSession();
     queueMixAudio.play().catch((error) => {
       if (queueMix !== mix || userIntentionalPause || !queueMixAudio.paused) return;
@@ -4184,7 +4206,8 @@
       trackTransitionTimeout = null;
     }
     const track = S.queue[index];
-    manuallySelectedTrack = !fromEnded && (immediate || !S.isPlaying) ? track : null;
+    // A failed mix resumes the same selection, even when iOS already hid the page.
+    if (!bypassNativeMix) manuallySelectedTrack = !fromEnded && (immediate || !S.isPlaying) ? track : null;
     // Solo se recuerda el respaldo para la pista que agotó sus fuentes de audio.
     const hasCachedRelay = (relaySources.get(`${track.id}:${S.audioQuality || ''}`)?.expires || 0) > Date.now();
     const ytFresh = !!track._ytFallback && Date.now() - (Number(track._ytFallbackAt) || 0) < 3 * 60 * 1000;

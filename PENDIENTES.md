@@ -1,6 +1,6 @@
 # Pendientes de FreeSong
 
-Estado al 10 de diciembre de 2026. La web y la PWA usan la versión 3.9.61.
+Estado al 11 de diciembre de 2026. La web y la PWA usan la versión 3.9.62.
 La descarga del IPA corresponde a 3.9.59, compilación 130. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
