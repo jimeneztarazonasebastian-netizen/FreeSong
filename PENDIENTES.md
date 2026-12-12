@@ -1,12 +1,21 @@
 # Pendientes de FreeSong
 
-Estado al 11 de diciembre de 2026. La web y la PWA usan la versión 3.9.62.
-La descarga del IPA corresponde a 3.9.59, compilación 130. La [auditoría](docs/auditoria.md) contiene la nota,
+Estado al 12 de diciembre de 2026. La web y la PWA usan la versión 3.10.0.
+La descarga del IPA corresponde a 3.10.0, compilación 135. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
 
 ## Antes de declarar estable la versión
 
+- [x] Recuperar en la PWA la pista y posición tras un error de red confirmado
+  en segundo plano. Probar reconexión, espera prolongada, aviso transitorio,
+  pausa voluntaria y conservación de la publicación entre rangos del respaldo.
+- [ ] Repetir 20 búsquedas en tres horarios y registrar el primer intento.
+  Meta de cierre propuesta de 19 arranques por ronda, mediana de hasta 5 s
+  y ninguna sustitución incorrecta. La primera muestra de 3.10.0 dio 18/20.
+- [ ] Volver a medir la mezcla con Render en reposo. En la primera prueba
+  del 12 de diciembre el inicio HLS dio 502 y se recuperó la primera pista
+  en audio directo. El segundo intento sí completó el fundido.
 - [ ] Completar la cola de 30 minutos en la PWA instalada, bloqueando el iPhone
   inmediatamente tras tocar Play. Confirmar al menos un paso más allá de la
   tercera pista, el fundido y los controles de bloqueo. Repetir con Wi‑Fi,
@@ -38,7 +47,7 @@ decisiones y las comprobaciones de revisiones anteriores.
   devolvió 502. El 10 de diciembre se completó el fundido en dos pruebas
   posteriores y la disponibilidad siguió variando entre intentos.
   [Mediciones](docs/prueba-reproduccion-2026-12-10.md)
-- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.9.59, compilación 130.
+- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.10.0, compilación 135.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.
 - [ ] Probar listas y Me gusta con una cuenta externa. Confirmar que

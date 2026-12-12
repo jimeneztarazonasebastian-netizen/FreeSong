@@ -219,9 +219,40 @@ try {
     url: '/api/stream?id=uFuAHzHOGYQ&itag=140&title=Mi%20Gente&artist=J%20Balvin%20y%20Willy%20William&dur=186' });
   assert.equal(result.status, 206);
   assert.deepEqual(opened, ['uFuAHzHOGYQ', 'good-credit']);
+
+  opened.length = 0;
+  const catalogId = '5qZQEq_C3vc';
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === '/api/v1/search') {
+      const match = { title: 'Linkin Park - Numb (Audio)', author: 'Linkin Park', lengthSeconds: 188 };
+      return Response.json([
+        { ...match, videoId: numbAlbum }, { ...match, videoId: catalogId },
+        { ...match, videoId: 'wrong-cut', lengthSeconds: 195 },
+        { ...match, videoId: 'live-version', title: 'Numb (Live)' },
+        { ...match, videoId: 'same-song', lengthSeconds: 187 }
+      ]);
+    }
+    if (url.pathname.startsWith('/api/v1/videos/')) {
+      const id = url.pathname.split('/').at(-1);
+      opened.push(id);
+      if (id !== 'same-song') return new Response(null, { status: 502 });
+      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
+    }
+    return new Response('abc', { status: 206, headers: { 'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-2/10' } });
+  };
+  const catalog = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
+    url: '/api/stream?id=' + catalogId + '&itag=140&title=Numb&artist=Linkin%20Park&dur=188' });
+  assert.equal(catalog.status, 206);
+  assert.deepEqual(opened, [catalogId, numbAlbum, 'same-song']);
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
   globalThis.fetch = originalFetch;
 }
+const fragments = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
+  url: '/api/stream?id=OMj8x1m5lyw&backup=1&r=1797082676519' });
+assert.equal(fragments.status, 307);
+assert.equal(fragments.headers.get('location'), 'https://api.audius.co/v1/tracks/V66vyPP/stream?app_name=FreeSong');
+assert.equal(fragments.headers.get('cache-control'), 'no-store');
 console.log('STREAM RANGES OK: rangos de Safari, 416, cambio de relay, créditos y grabación verificada');

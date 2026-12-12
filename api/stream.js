@@ -13,6 +13,12 @@ const RESOLVE_TIMEOUT_MS = 4000;
 const UPSTREAM_TIMEOUT_MS = 8000; // solo para esperar cabeceras; el cuerpo no se aborta
 const NEGATIVE_TTL_MS = 5 * 60 * 1000; // no repetir fallos de cookies/visitorData en cada petición
 
+// Misma pista publicada por el artista en Audius. Solo reintentos de streaming
+// con URL nueva, nunca descargas ni rangos de la primera reproducción.
+const audiusBackups = new Map([
+  ['OMj8x1m5lyw', 'V66vyPP'] // Xsetra, Fragments (3:32)
+]);
+
 // Clientes móviles reales con mayor tasa de éxito (SimpMusic Engine)
 const CLIENTS = [
   {
@@ -362,27 +368,29 @@ function isSameSongCandidate(candidateTitle, candidateArtist, title, artist, can
 // Busca la misma canción en la instancia Invidious. Su búsqueda se ejecuta
 // desde la región de la instancia y encuentra copias de audio que YouTube no
 // muestra a la IP de Vercel (p. ej. el audio oficial de "Candy" de Plan B).
-async function findInvidiousAlternatives(videoId, title, artist, duration) {
+async function findInvidiousAlternatives(videoId, title, artist, duration, failedAlbum) {
   if (!title) return [];
   const query = `${title} ${artist || ''}`.trim();
   const found = [];
 
-  for (const base of relayInstances().slice(0, 2)) {
+  // Acotar la búsqueda al plazo de una sola región, incluso si una tarda.
+  await Promise.all(relayInstances().slice(0, 2).map(async (base) => {
     try {
       const res = await fetch(`${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video`, {
         headers: { 'User-Agent': RELAY_UA, Accept: 'application/json' },
         signal: AbortSignal.timeout(3000), redirect: 'error'
       });
-      if (!res.ok) continue;
+      if (!res.ok) return;
       const list = await res.json();
-      if (!Array.isArray(list)) continue;
+      if (!Array.isArray(list)) return;
 
       for (const item of list) {
         const vid = item && item.videoId;
-        if (!vid || vid === videoId || found.some((f) => f.id === vid)) continue;
+        if (!vid || vid === videoId || vid === failedAlbum || found.some((f) => f.id === vid)) continue;
         const candidateTitle = String(item.title || '');
         const candidateArtist = String(item.author || '');
         const candidateDuration = Number(item.lengthSeconds) || 0;
+        if (failedAlbum && (!candidateDuration || Math.abs(candidateDuration - duration) > 3)) continue;
         if (!isSameSongCandidate(candidateTitle, candidateArtist, title, artist, candidateDuration, duration)) continue;
 
         // La pista de audio oficial y la duración exacta suenan igual que la
@@ -394,7 +402,7 @@ async function findInvidiousAlternatives(videoId, title, artist, duration) {
         });
       }
     } catch {}
-  }
+  }));
 
   found.sort((a, b) => a.diff - b.diff || a.isAudio - b.isAudio);
   return found.slice(0, 3).map((f) => f.id);
@@ -597,7 +605,14 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
         // Si el original ya falló, iniciar el respaldo sin esperar el margen.
         await Promise.race([primaryTask, delay(prewarm ? 700 : 1200)]);
         if (state.done) return { ok: false };
-        const altIds = knownAlternate ? [knownAlternate] : await findInvidiousAlternatives(videoId, title, artist, duration);
+        if (knownAlternate) {
+          const album = await tryAltCandidates([knownAlternate], itag, range, cacheKey, state, errors);
+          if (album.ok || state.done || prewarm || !title || !artist || !duration) return album;
+        }
+        // Un álbum verificado puede sufrir el mismo 502 que el vídeo. Mantener
+        // la búsqueda habitual de la grabación sin repetir los dos IDs fallidos.
+        const altIds = await findInvidiousAlternatives(videoId, title, artist, duration, knownAlternate);
+        if (state.done) return { ok: false };
         if (!altIds.length) {
           errors.push('invidious alt not found');
           return { ok: false };
@@ -812,7 +827,8 @@ export default async function handler(req, res) {
   }
 
   // Las versiones instaladas del IPA consultan esta ruta para cada ID de la cola.
-  const audiusId = /^audius:([A-Za-z0-9]{1,32})$/.exec(videoId || '')?.[1];
+  const audiusId = /^audius:([A-Za-z0-9]{1,32})$/.exec(videoId || '')?.[1] ||
+    (backupIndex && !prewarm && audiusBackups.get(videoId));
   if (audiusId && !full && ['GET', 'HEAD'].includes(req.method)) {
     const location = 'https://api.audius.co/v1/tracks/' + audiusId + '/stream?app_name=FreeSong';
     if (node) {

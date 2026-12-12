@@ -185,7 +185,7 @@ async function verifyMixerRelays() {
     ]);
     assert.deepEqual(await resolveFrom(numbVideo, unavailableVideo(), unavailableVideo(), metadata(numbAlbum, albumMedia), forbidden(), forbidden()),
       { issue: 'metadata_no_aac' });
-    for (const [video, album] of [[numbVideo, numbAlbum], ['3Z8vF0Ppwa4', 'o_ROEXRusYA']]) {
+    for (const [video, album] of [[numbVideo, numbAlbum], ['5qZQEq_C3vc', numbAlbum], ['3Z8vF0Ppwa4', 'o_ROEXRusYA']]) {
       assert.deepEqual(await resolveFrom(video, networkError, forbidden(), networkError, metadata(album, usMedia), audio()), {
         kind: 'relay-us', url: usMedia, duration: 241.5, alternateId: album, relayIssue: 'metadata_network'
       });
