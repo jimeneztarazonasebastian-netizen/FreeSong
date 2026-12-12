@@ -175,9 +175,53 @@ try {
   } finally { releaseVideo(); }
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await (await numbRange('bytes=3-5')).text(), '345', 'El original tardío no debe cambiar el archivo entre rangos');
+  // Una misma URL de respaldo debe servir el mismo archivo incluso si el
+  // original vuelve a estar disponible justo antes de un seek.
+  delayedVideo = null;
+  videoAvailable = false;
+  const retry = '&backup=1&r=1797082676518';
+  assert.equal(await (await numbRange('bytes=0-2', retry)).text(), '012');
+  videoAvailable = true;
+  numbRequests.length = 0;
+  assert.equal(await (await numbRange('bytes=3-5', retry)).text(), '345');
+  assert.deepEqual(numbRequests, ['/videoplayback'], 'No se resuelven metadatos por cada fragmento del respaldo');
+  assert.equal(await (await numbRange('bytes=0-2', '&backup=1&r=1797082676519')).text(), 'abc');
+  assert.equal(await (await numbRange('bytes=6-8', retry)).text(), '678');
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
   globalThis.fetch = originalFetch;
 }
-console.log('STREAM RANGES OK: rangos de Safari, 416, cambio de relay y grabación verificada');
+// El catálogo en español enlaza los artistas con «y». El relay usa comas.
+try {
+  process.env.INVIDIOUS_INSTANCES = 'https://relay-one.test';
+  const opened = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === '/api/v1/search') {
+      const song = { title: 'J. Balvin, Willy William - Mi Gente (Audio)', lengthSeconds: 185, author: 'Canal' };
+      return Response.json([
+        { ...song, videoId: 'bad-remix', title: song.title + ' (Remix)' },
+        { ...song, videoId: 'bad-artist', title: 'Mi Gente', author: 'Bal' },
+        { ...song, videoId: 'bad-length', lengthSeconds: 380 },
+        { ...song, videoId: 'good-credit' }
+      ]);
+    }
+    if (url.pathname.startsWith('/api/v1/videos/')) {
+      const id = url.pathname.split('/').at(-1);
+      opened.push(id);
+      if (id === 'uFuAHzHOGYQ') return new Response(null, { status: 500 });
+      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
+    }
+    return new Response('abc', { status: 206, headers: { 'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-2/10' } });
+  };
+  const result = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
+    url: '/api/stream?id=uFuAHzHOGYQ&itag=140&title=Mi%20Gente&artist=J%20Balvin%20y%20Willy%20William&dur=186' });
+  assert.equal(result.status, 206);
+  assert.deepEqual(opened, ['uFuAHzHOGYQ', 'good-credit']);
+} finally {
+  if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
+  else process.env.INVIDIOUS_INSTANCES = savedRelays;
+  globalThis.fetch = originalFetch;
+}
+console.log('STREAM RANGES OK: rangos de Safari, 416, cambio de relay, créditos y grabación verificada');

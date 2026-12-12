@@ -5,6 +5,7 @@
   "description": "FreeSong: Reproductor de música web y para iPhone.",
   "type": "module",
   "scripts": {
+    "capacitor:copy:after": "node scripts/exclude-ios-download.mjs",
     "start": "node scripts/serve.mjs",
     "build": "npm run icons && npm run css && npm run js",
     "css": "tailwindcss -i src/input.css -o www/app.css --minify",

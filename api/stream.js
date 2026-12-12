@@ -306,6 +306,11 @@ function normalizeSongText(value) {
     .trim();
 }
 
+// El catálogo localiza los créditos como «A y B» y el canal usa «A, B» o «A & B».
+function normalizeArtistCredit(value) {
+  return normalizeSongText(String(value || '').replace(/\s+(?:y|feat\.?|ft\.?)\s+/gi, ' '));
+}
+
 function coreSongTitle(value) {
   // Quita aclaraciones entre paréntesis/corchetes ("Official Video", "Remix")
   // y palabras de relleno habituales. El núcleo debe coincidir exactamente.
@@ -325,6 +330,9 @@ function isSameSongCandidate(candidateTitle, candidateArtist, title, artist, can
   if (artistCore) {
     cores.add(`${artistCore} ${originalCore}`);
     cores.add(`${originalCore} ${artistCore}`);
+    const credit = normalizeArtistCredit(artist);
+    cores.add(`${credit} ${originalCore}`);
+    cores.add(`${originalCore} ${credit}`);
   }
   if (!cores.has(candidateCore)) return false;
 
@@ -336,8 +344,8 @@ function isSameSongCandidate(candidateTitle, candidateArtist, title, artist, can
     if (Math.abs(candidateDuration - duration) > 10) return false;
   }
 
-  const candidateArtistNorm = normalizeSongText(candidateArtist);
-  const originalArtistNorm = normalizeSongText(artist);
+  const candidateArtistNorm = normalizeArtistCredit(candidateArtist);
+  const originalArtistNorm = normalizeArtistCredit(artist);
   if (!originalArtistNorm) return true;
 
   // El canal puede ser el sello (Pina Records) en vez del artista; si el
@@ -346,8 +354,8 @@ function isSameSongCandidate(candidateTitle, candidateArtist, title, artist, can
 
   if (!candidateArtistNorm) return titleHasArtist;
   return candidateArtistNorm === originalArtistNorm
-    || candidateArtistNorm.includes(originalArtistNorm)
-    || originalArtistNorm.includes(candidateArtistNorm)
+    || ` ${candidateArtistNorm} `.includes(` ${originalArtistNorm} `)
+    || ` ${originalArtistNorm} `.includes(` ${candidateArtistNorm} `)
     || titleHasArtist;
 }
 
@@ -539,14 +547,17 @@ async function tryAltCandidates(altIds, itag, range, cacheKey, state, errors) {
   return { ok: false };
 }
 
-async function getUpstream(videoId, itag, range, backupIndex, title = '', artist = '', duration = 0, prewarm = false, audioOnly = false) {
-  const cacheKey = `${videoId}:${itag}${audioOnly ? ':a' : ''}`;
+async function getUpstream(videoId, itag, range, backupIndex, title = '', artist = '', duration = 0, prewarm = false, audioOnly = false, retry = '') {
+  // Safari conserva r en cada petición de rango. El primer fragmento de un
+  // reintento busca una fuente nueva y los siguientes conservan ese archivo.
+  const attempt = backupIndex && /^\d{13}$/.test(retry) ? `:retry:${backupIndex}:${retry}` : '';
+  const cacheKey = `${videoId}:${itag}${audioOnly ? ':a' : ''}${attempt}`;
   const errors = [];
   const knownAlternate = verifiedRecordingAlternate(videoId);
 
   // 1. URL ya resuelta: evita pedir metadatos en cada fragmento de la canción.
   const cached = urlCache.get(cacheKey);
-  if (cached && cached.expires > Date.now() && !backupIndex) {
+  if (cached && cached.expires > Date.now() && (!backupIndex || attempt)) {
     try {
       return { upstream: await openUpstream(cached, range), errors };
     } catch (e) {
@@ -822,7 +833,7 @@ export default async function handler(req, res) {
   if (!range) return json(416, { error: 'Rango de audio inválido' });
   const boundedRange = req.method === 'HEAD' ? 'bytes=0-1' : range.header;
 
-  const { upstream, buffer, errors } = await getUpstream(videoId, itag, boundedRange, backupIndex, title, artist, duration, prewarm, audioOnly);
+  const { upstream, buffer, errors } = await getUpstream(videoId, itag, boundedRange, backupIndex, title, artist, duration, prewarm, audioOnly, param('r'));
 
   if (buffer) {
     return serveBuffer(buffer, req, res, node, range, full);

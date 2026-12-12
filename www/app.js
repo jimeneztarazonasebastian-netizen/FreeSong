@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.9.62 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.10.0 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.9.62';
+  const APP_VERSION = '3.10.0';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -801,14 +801,13 @@
     const current = S.queue[S.currentIndex];
     if (!p) return;
 
-    // Un fallo de stream ocurrido con la pantalla bloqueada se dejó pendiente:
-    // iOS no permite abrir una fuente nueva sin gesto. Al volver, se recupera
-    // conservando la posición real (nunca desde 0:00).
+    // Un aviso transitorio puede resolverse solo mientras la pantalla está bloqueada.
     if (pendingStreamRecovery) {
-      if (!p.paused && (p.currentTime || 0) > 0.5) {
+      if (!p.error && !p.paused && p.readyState >= 3 && (p.currentTime || 0) > 0.5) {
         pendingStreamRecovery = null;
       } else if (current && pendingStreamRecovery.trackId === current.id) {
         const rec = pendingStreamRecovery;
+        if (rec.offline && navigator.onLine === false) return;
         pendingStreamRecovery = null;
         const target = rec.seconds > 1 ? rec.seconds : lastKnownSecondsFor(current.id);
         if (target > 1) {
@@ -819,7 +818,7 @@
         streamRecovery = null;
         S.isPlaying = true;
         Diag.log('recovery-now', { id: current.id, at: Math.round(target) });
-        handleStreamFailure(current, p);
+        handleStreamFailure(current, p, { savedPosition: target });
         return;
       } else {
         pendingStreamRecovery = null;
@@ -864,6 +863,7 @@
     const deck = getActivePlayer();
     if (navigator.audioSession.state === 'interrupted') {
       if (deck?.src && S.isPlaying && !userIntentionalPause) {
+        Diag.log('audio-interrupted', { id: S.currentTrack?.id, bg: isBackground() });
         interruptedDeck = { deck, src: deck.src, track: S.queue[S.currentIndex] };
       }
       return;
@@ -1003,9 +1003,7 @@
       consecutiveStreamFailures = 0;
       consecutiveSkippedTracks = 0;
       if (pendingStartId && S.currentTrack && pendingStartId === S.currentTrack.id) {
-        Diag.recordStart(Date.now() - pendingStartMark);
-        Diag.inc('yt');
-        pendingStartId = '';
+        recordAudioStart(S.currentTrack.id, 'yt');
       }
       try {
         ytPlayer?.setVolume?.(S.audioNormalize ? 88 : 100);
@@ -1202,7 +1200,10 @@
   });
   $('streamVideoDialog').addEventListener('close', () => $('streamVideoFrame').replaceChildren());
   $('streamFallbackRetry')?.addEventListener('click', () => {
-    if (unavailableTrack && S.queue[S.currentIndex] === unavailableTrack) playTrack(S.currentIndex, true);
+    if (unavailableTrack && S.queue[S.currentIndex] === unavailableTrack) {
+      relaySourceFailures.delete(`${unavailableTrack.id}:${S.audioQuality || ''}`);
+      playTrack(S.currentIndex, true);
+    }
   });
   $('streamFallbackAudius')?.addEventListener('click', () => {
     if (!unavailableTrack || nativeAudio) return;
@@ -1360,7 +1361,7 @@
   // Reintenta con una URL nueva sin esperar resoluciones lentas: el relay
   // directo sobrevive al corte del proxy; si no hay relay en ~3 s, el proxy
   // con `backup` responde en 1-2 s.
-  async function handleStreamFailure(track, deck) {
+  async function handleStreamFailure(track, deck, { stalledAt, savedPosition = 0 } = {}) {
     if (nativeAudio || queueMix?.active || userIntentionalPause) return;
     if (isAudiusTrack(track)) {
       userIntentionalPause = true;
@@ -1391,17 +1392,25 @@
     streamRecovery = recovery;
 
     try {
-      // Un fallo definitivo antes del primer segundo deja el deck sin audio.
-      // Si el usuario eligió esa pista, prueba sus respaldos en el mismo deck.
-      const canRetrySelectedStart = () => manuallySelectedTrack === track &&
-        !isDownloaded(track.id) && navigator.onLine !== false &&
-        [2, 3, 4].includes(player.error?.code) &&
-        (player.currentTime || 0) < 1 && lastKnownSecondsFor(track.id) < 1;
+      // Un error real deja la fuente inutilizable. Un evento aislado, un seek
+      // o una resolución tardía no bastan para reemplazar audio en segundo plano.
+      const terminal = () => [2, 3, 4].includes(player.error?.code);
+      const stalled = () => Number.isFinite(stalledAt) && !player.paused && !player.ended &&
+        !player.seeking && player.readyState < 3 && Math.abs(player.currentTime - stalledAt) <= 0.1;
+      const canRetryHidden = () => !isDownloaded(track.id) && navigator.onLine !== false &&
+        navigator.audioSession?.state !== 'interrupted' && (terminal() || stalled()) &&
+        (resumeAt >= 1 || manuallySelectedTrack === track);
+      const defer = () => {
+        pendingStreamRecovery = { trackId: track.id, seconds: resumeAt, at: Date.now(),
+          offline: navigator.onLine === false, stalledAt };
+        Diag.log('recovery-deferred', { id: track.id, seconds: Math.round(resumeAt), offline: pendingStreamRecovery.offline });
+      };
       const canRecover = () => {
         if (streamRecovery !== recovery || S.queue[S.currentIndex] !== track || signal?.aborted ||
             queueMix?.active || userIntentionalPause || isYtMode || player !== getActivePlayer() || player.src !== src) return false;
-        if (isIOSDevice && isBackground() && !canRetrySelectedStart()) {
-          pendingStreamRecovery = { trackId: track.id, seconds: lastKnownSecondsFor(track.id), at: Date.now() };
+        if (Number.isFinite(stalledAt) && !terminal() && !stalled()) return false;
+        if ((isIOSDevice && isBackground() && !canRetryHidden()) || (navigator.onLine === false && !isDownloaded(track.id))) {
+          defer();
           return false;
         }
         return true;
@@ -1414,7 +1423,7 @@
       } catch {}
       // Si iOS ya reinició currentTime a 0 al suspender el media pipeline,
       // recupera la última posición real en vez de reanudar desde el principio.
-      if (resumeAt <= 1) resumeAt = lastKnownSecondsFor(track.id);
+      if (resumeAt <= 1) resumeAt = savedPosition || lastKnownSecondsFor(track.id);
       const knownDuration = getEffectiveDuration(player, track);
       // Si el error llega cuando estamos cerca del final (< 3s), tratar como
       // fin natural de la canción en vez de reiniciar desde 0.
@@ -1428,8 +1437,14 @@
         updatePlayPauseIcons(true, true);
       }
 
+      const resource = performance.getEntriesByName?.(src, 'resource')?.at?.(-1);
+      const http = resource && performance.now() - resource.responseEnd < 10000 ? resource.responseStatus : 0;
       Diag.log('stream-fail', {
         id: track.id,
+        http: http || 0,
+        reason: navigator.onLine === false ? 'offline' : stalled() ? 'stalled' :
+          ({ 2: 'network', 3: 'decode', 4: 'unsupported' })[player.error?.code] || 'timeout-or-event',
+        code: player.error?.code || 0,
         step: Number(track._fallbackStep) || 0,
         at: Math.round(resumeAt),
         dur: Math.round(knownDuration),
@@ -1465,17 +1480,19 @@
         delete track._relayExpires;
       }
 
-      // Una pista que ya avanzó conserva la fuente y la posición al bloquear.
-      if (isIOSDevice && isBackground() && !canRetrySelectedStart()) {
+      if (navigator.onLine === false && !isDownloaded(track.id)) {
+        defer();
+        return;
+      }
+      if (isIOSDevice && isBackground() && !canRetryHidden()) {
         // Un error definitivo antes de arrancar no debe congelar la cola.
         // Un corte de una pista avanzada conserva su posición para recuperar.
-        if (resumeAt < 1 && player.error && [2, 3, 4].includes(player.error.code)) {
+        if (resumeAt < 1 && terminal() && navigator.audioSession?.state !== 'interrupted') {
           Diag.log('background-start-failed', { id: track.id, code: player.error.code });
           skipFailedTrack(track);
           return;
         }
-        pendingStreamRecovery = { trackId: track.id, seconds: resumeAt, at: Date.now() };
-        Diag.log('recovery-deferred', { id: track.id, seconds: Math.round(resumeAt) });
+        defer();
         // Si el deck sigue sonando, no toques la UI; si ya se detuvo, deja la
         // intención de reproducir para retomarla al volver.
         if (player.paused) {
@@ -1514,6 +1531,11 @@
               return;
             }
           }
+        }
+        if (isIOSDevice && isBackground() && resumeAt >= 1) {
+          // Agotados los respaldos, conservar el punto para el desbloqueo.
+          defer();
+          return;
         }
         // Sin relay reproducible y con el proxy devolviendo 502, YouTube Web es
         // la última vía que entrega audio (vídeos que la instancia solo ofrece
@@ -1600,6 +1622,18 @@
     }
   }
 
+  window.addEventListener('online', () => {
+    const rec = pendingStreamRecovery;
+    const track = S.queue[S.currentIndex];
+    const deck = getActivePlayer();
+    if (!rec?.offline || !track || rec.trackId !== track.id || !deck || nativeAudio ||
+        queueMix?.active || isYtMode || userIntentionalPause || !S.isPlaying) return;
+    pendingStreamRecovery = null;
+    if (!deck.error && !deck.paused && deck.readyState >= 3 && deck.currentTime > 0.5) return;
+    Diag.log('recovery-online', { id: track.id, at: Math.round(rec.seconds) });
+    handleStreamFailure(track, deck, { savedPosition: rec.seconds, stalledAt: rec.stalledAt });
+  });
+
   // --- Salvaguarda de Cambio de Visibilidad (Segundo Plano en iOS) ---
   document.addEventListener('visibilitychange', () => {
     Diag.log('visibility', { state: document.visibilityState });
@@ -1656,7 +1690,7 @@
           (isYtMode || ap.error) && (ap.currentTime || 0) < 0.5) {
         if (isYtMode) {
           pendingYtStart = { trackId: curTrack.id, seconds: lastKnownSecondsFor(curTrack.id), at: Date.now() };
-        } else {
+        } else if (pendingStreamRecovery?.trackId !== curTrack.id) {
           pendingStreamRecovery = { trackId: curTrack.id, seconds: lastKnownSecondsFor(curTrack.id), at: Date.now() };
         }
         Diag.log('start-deferred', { id: curTrack.id, yt: !!isYtMode });
@@ -1697,6 +1731,14 @@
   let pendingStartMark = 0;
   let pendingStartId = '';
 
+  function recordAudioStart(id, engine) {
+    const ms = Date.now() - pendingStartMark;
+    Diag.recordStart(ms);
+    Diag.inc(engine);
+    Diag.log('audio-start', { id, engine, ms, bg: isBackground() });
+    pendingStartId = '';
+  }
+
   audioDecks.forEach((deck, idx) => {
     let bufferingTimer = null;
     const clearBufferingTimer = () => {
@@ -1719,7 +1761,7 @@
           watchBuffering();
           return;
         }
-        handleStreamFailure(track, deck);
+        handleStreamFailure(track, deck, { stalledAt: position });
       }, 9000);
     };
     for (const event of ['playing', 'pause', 'ended', 'emptied', 'seeking', 'error']) {
@@ -1776,9 +1818,8 @@
         if (!deck.currentTime || deck.currentTime < 2) {
           playingTrack._fallbackStep = 0;
           if (pendingStartId && pendingStartId === playingTrack.id) {
-            Diag.recordStart(Date.now() - pendingStartMark);
-            Diag.inc(isDirectRelayUrl(playingSrc) ? 'relay' : 'proxy');
-            pendingStartId = '';
+            const local = playingSrc.startsWith('blob:') || playingSrc.includes('/offline-audio/');
+            recordAudioStart(playingTrack.id, local ? 'offline' : isDirectRelayUrl(playingSrc) ? 'relay' : 'proxy');
           }
         }
       }
@@ -2261,8 +2302,11 @@
     try { return Number(new URL(f.url).searchParams.get('clen')) || 0; } catch { return 0; }
   }
 
-  async function probeRelayAudio(url, timeoutMs) {
+  async function probeRelayAudio(url, timeoutMs, signal) {
+    if (signal?.aborted) return false;
     const ctrl = new AbortController();
+    const abort = () => ctrl.abort();
+    signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let reader;
     try {
@@ -2276,6 +2320,7 @@
       return false;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       if (reader) void reader.cancel().catch(() => {});
     }
   }
@@ -2297,10 +2342,11 @@
 
     const task = (async () => {
       const bases = loadRelayBases();
-      for (const base of bases) {
+      let transient = false;
+      const lookup = async (base, ctrl) => {
+        let timedOut = false;
         try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 6000);
+          const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 5500);
           let data;
           try {
             const res = await fetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`, {
@@ -2308,13 +2354,14 @@
               cache: 'no-store',
               signal: ctrl.signal
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
             data = await res.json();
           } finally {
             clearTimeout(timer);
           }
           if (!data || data.error) throw new Error('metadatos de audio no disponibles');
 
+          if (data.videoId && data.videoId !== videoId) throw new Error('identificador incorrecto');
           const formats = relayAudioFormats(data);
           if (!formats.length) throw new Error('sin formatos de audio');
           const byItag = (n) => formats.find((f) => String(f.itag) === String(n));
@@ -2334,15 +2381,16 @@
           // Un fallo de AAC 128 no descarta la pista si el mismo relay tiene AAC 48.
           // Los dos intentos comparten el presupuesto de la antigua prueba única.
           let fmt = first;
-          if (!await probeRelayAudio(first.url, second ? 2200 : 3500)) {
-            if (!second || !await probeRelayAudio(second.url, 1300)) {
+          if (!await probeRelayAudio(first.url, second ? 2200 : 3500, ctrl.signal)) {
+            if (!second || !await probeRelayAudio(second.url, 1300, ctrl.signal)) {
+              transient = true;
               throw new Error('la URL no entregó audio reproducible');
             }
             fmt = second;
           }
 
           const signedExpiry = Number(new URL(fmt.url, window.location.href).searchParams.get('expire')) * 1000;
-          const source = {
+          return {
             url: fmt.url,
             itag: String(fmt.itag),
             size: relaySizeOf(fmt),
@@ -2350,6 +2398,40 @@
             videoId,
             expires: Math.min(Date.now() + RELAY_URL_TTL_MS, signedExpiry || Infinity)
           };
+        } catch (err) {
+          if (!ctrl.signal.aborted || timedOut) {
+            if (timedOut || err.name === 'TypeError' || err.status >= 500 || err.status === 408) transient = true;
+            Diag.log('relay-fail', { id: videoId, host: describeAudioSource(base), status: err.status || 0, timedOut, e: err });
+          }
+          throw err;
+        }
+      };
+
+      // Solo para la canción elegida: si la primera región tarda, dar tiempo
+      // al segundo relay dentro de la ventana de recuperación de 2,5 segundos.
+      // Las precargas siguen en serie. Gana el primer audio comprobado.
+      for (let i = 0; i < bases.length; i++) {
+        const first = new AbortController();
+        const other = new AbortController();
+        let timer;
+        try {
+          const primary = lookup(bases[i], first);
+          let source;
+          if (i + 1 < bases.length) {
+            const secondaryBase = bases[++i];
+            const second = Promise.race([
+              primary.catch(() => null),
+              new Promise(resolve => { timer = setTimeout(() => resolve(null), 950); })
+            ]).then(winner => {
+              if (winner) return winner;
+              // Una precarga puede haberse convertido en reproducción al tocar el resultado.
+              if (S.queue[S.currentIndex]?.id !== videoId) return primary.catch(() => lookup(secondaryBase, other));
+              return lookup(secondaryBase, other);
+            });
+            source = await Promise.any([primary, second]);
+          } else {
+            source = await primary;
+          }
           relaySources.set(cacheKey, source);
           if (relaySources.size > RELAY_PICK_CACHE_MAX) {
             relaySources.delete(relaySources.keys().next().value);
@@ -2357,12 +2439,15 @@
           relaySourceFailures.delete(cacheKey);
           saveRelayDiskCacheSoon();
           return source;
-        } catch (err) {
-          console.warn(`[FreeSong] Relay ${base} falló para ${videoId}:`, err.message);
-          Diag.log('relay-fail', { id: videoId, host: describeAudioSource(base), e: err });
+        } catch {
+          // Si se configuraron más instancias, intentar las restantes.
+        } finally {
+          clearTimeout(timer);
+          first.abort();
+          other.abort();
         }
       }
-      relaySourceFailures.set(cacheKey, Date.now() + RELAY_FAIL_TTL_MS);
+      relaySourceFailures.set(cacheKey, Date.now() + (transient ? 4000 : RELAY_FAIL_TTL_MS));
       if (relaySourceFailures.size > 200) {
         relaySourceFailures.delete(relaySourceFailures.keys().next().value);
       }
@@ -2390,6 +2475,11 @@
       .trim();
   }
 
+  // El catálogo localiza los créditos como «A y B» y el canal usa «A, B» o «A & B».
+  function relayArtistCredit(value) {
+    return relayNormalizeText(String(value || '').replace(/\s+(?:y|feat\.?|ft\.?)\s+/gi, ' '));
+  }
+
   function relayCoreTitle(value) {
     const withoutBrackets = String(value || '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
     return relayNormalizeText(withoutBrackets.replace(RELAY_TITLE_NOISE_RE, ' '));
@@ -2405,6 +2495,9 @@
     if (artistCore) {
       cores.add(`${artistCore} ${originalCore}`);
       cores.add(`${originalCore} ${artistCore}`);
+      const credit = relayArtistCredit(artist);
+      cores.add(`${credit} ${originalCore}`);
+      cores.add(`${originalCore} ${credit}`);
     }
     if (!cores.has(candidateCore)) return false;
 
@@ -2412,15 +2505,15 @@
 
     if (duration > 0 && candidateDuration > 0 && Math.abs(candidateDuration - duration) > 10) return false;
 
-    const candidateArtistNorm = relayNormalizeText(candidateArtist);
-    const originalArtistNorm = relayNormalizeText(artist);
+    const candidateArtistNorm = relayArtistCredit(candidateArtist);
+    const originalArtistNorm = relayArtistCredit(artist);
     if (!originalArtistNorm) return true;
 
     const titleHasArtist = new RegExp(`(^|\\s)${originalArtistNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(candidateCore);
     if (!candidateArtistNorm) return titleHasArtist;
     return candidateArtistNorm === originalArtistNorm
-      || candidateArtistNorm.includes(originalArtistNorm)
-      || originalArtistNorm.includes(candidateArtistNorm)
+      || ` ${candidateArtistNorm} `.includes(` ${originalArtistNorm} `)
+      || ` ${originalArtistNorm} `.includes(` ${candidateArtistNorm} `)
       || titleHasArtist;
   }
 
@@ -3616,7 +3709,9 @@
     const started = performance.now();
     queueMixAudio.play().then(() => {
       if (queueMix !== mix || userIntentionalPause) return;
-      Diag.recordStart(Math.round(performance.now() - started));
+      const ms = Math.round(performance.now() - started);
+      Diag.recordStart(ms);
+      Diag.log('audio-start', { id: track.id, engine: 'hls', ms, bg: isBackground() });
     }).catch(error => {
       if (queueMix !== mix || userIntentionalPause || error.name === 'AbortError') return;
       recoverFromNativeMix(mix, error.name);
@@ -4155,9 +4250,7 @@
     const duration = Number(value.duration) || Number(track.durationSeconds || track.duration) || 0;
     if (position > 0.1) rememberPosition(track.id, position);
     if (pendingStartId === track.id && value.playing && position > 0.1) {
-      Diag.recordStart(Date.now() - pendingStartMark);
-      Diag.inc(value.source === 'offline' ? 'offline' : 'native');
-      pendingStartId = '';
+      recordAudioStart(track.id, value.source === 'offline' ? 'offline' : 'native');
     }
     if ($('playerCurTime')) $('playerCurTime').textContent = formatTime(position);
     if (duration > 0) {
@@ -4539,6 +4632,7 @@
   }
 
   function pausePlayback() {
+    Diag.log('manual-pause', { id: S.currentTrack?.id, bg: isBackground() });
     if (nativeAudio) {
       nativeStartToken++;
       nativeStarting = false;

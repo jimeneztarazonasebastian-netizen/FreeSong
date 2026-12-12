@@ -7,7 +7,11 @@ on:
       - main
     paths:
       - 'www/**'
+      - '!www/FreeSong.ipa'
       - 'ios/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'tailwind.config.*'
       - 'package.json'
       - 'package-lock.json'
       - 'capacitor.config.json'
@@ -54,11 +58,15 @@ jobs:
       - name: Empaquetar archivo .ipa para Sideloadly / AltStore
         run: |
           mkdir -p Payload
-          APP_PATH=$(find build -name "App.app" -type d | head -n 1)
+          APP_PATH=build/Build/Products/Release-iphoneos/App.app
+          test -d "$APP_PATH"
           echo "App bundle encontrado en: $APP_PATH"
           cp -r "$APP_PATH" Payload/
           zip -r FreeSong.ipa Payload
           ls -lh FreeSong.ipa
+
+      - name: Validar versión, ejecutable y ausencia de instaladores anidados
+        run: python3 scripts/verify-ipa.py FreeSong.ipa "$GITHUB_RUN_NUMBER"
 
       - name: Subir FreeSong.ipa como descargable
         uses: actions/upload-artifact@v4

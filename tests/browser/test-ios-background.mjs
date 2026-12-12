@@ -1,13 +1,14 @@
 // Regresión: reproducción con la pantalla bloqueada / app en segundo plano (iPhone).
 //
 // Fallo real: al bloquear el iPhone la música dejaba de sonar y al volver la
-// canción aparecía en 0:00. En iOS no se puede abrir una fuente nueva ni
-// arrancar YouTube Web sin gesto, y `currentTime` puede resetearse a 0.
+// canción aparecía en 0:00. iOS puede reiniciar `currentTime` al suspender.
 //
 // Esta prueba emula iPhone y comprueba:
-//  1. Un error de stream en segundo plano NO cambia `src` ni salta a YouTube.
+//  1. Un aviso aislado en segundo plano no cambia la fuente ni salta a YouTube.
 //  2. La posición real se conserva aunque iOS la resetee a 0.
 //  3. Al volver a primer plano la canción se recupera donde iba (no en 0:00).
+//  4. Ante un error de red confirmado, la recuperación conserva la posición
+//     y el mismo elemento de audio sin esperar el desbloqueo.
 //
 // No usa internet: intercepta /api/* y sirve un WAV local.
 import assert from 'node:assert/strict';
@@ -248,8 +249,7 @@ async function run() {
     const afterLateRelay = await page.evaluate((id) => document.getElementById(id)?.src, beforeError.id);
     assert.equal(afterLateRelay, beforeError.src, 'Un relay tardío no debe cambiar la fuente después de bloquear');
 
-    // Falla real del stream (conexión cortada por el proxy) con la pantalla
-    // bloqueada: iOS además suele resetear currentTime a 0.
+    // Un aviso sin MediaError no confirma que el stream haya dejado de sonar.
     await page.evaluate(() => {
       const deck = Array.from(document.querySelectorAll('audio')).find((a) => a.dataset.trackId === 'bg-1');
       if (!deck) return;
@@ -302,6 +302,49 @@ async function run() {
     });
     assert.ok(Math.abs(remoteSeek - 3) < 0.2, 'El seek remoto debe llegar al audio');
 
+    // Un MediaError de red sí inutiliza la fuente. Hay que recuperarla sin
+    // esperar visibilitychange, en el mismo elemento y desde el punto del fallo.
+    await page.waitForFunction(() => document.querySelector('[data-track-id="bg-1"]').currentTime > 3.3);
+    const cut = await page.evaluate(() => {
+      const deck = document.querySelector('[data-track-id="bg-1"]');
+      const src = deck.src;
+      const time = deck.currentTime;
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(deck, 'error', { configurable: true, get: () => deck.src === src ? { code: 2 } : null });
+      deck.dispatchEvent(new Event('error'));
+      deck.dispatchEvent(new Event('error'));
+      return { id: deck.id, src, time };
+    });
+    await page.waitForFunction(({ id, src, time }) => {
+      const deck = document.getElementById(id);
+      return document.hidden && deck.src !== src && deck.dataset.trackId === 'bg-1' &&
+        !deck.paused && !deck.seeking && deck.currentTime > time + 0.15;
+    }, cut, { timeout: 3500 });
+    await page.evaluate((id) => { delete document.getElementById(id).error; }, cut.id);
+
+    const offline = await page.evaluate((id) => {
+      const deck = document.getElementById(id);
+      const src = deck.src;
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      Object.defineProperty(deck, 'error', { configurable: true, get: () => deck.src === src ? { code: 2 } : null });
+      deck.dispatchEvent(new Event('error'));
+      return { id, src, time: deck.currentTime };
+    }, cut.id);
+    await delay(300);
+    assert.equal(await page.evaluate(id => document.getElementById(id).src, cut.id), offline.src);
+    await page.evaluate(() => {
+      delete navigator.onLine;
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForFunction(({ id, src, time }) => {
+      const deck = document.getElementById(id);
+      return document.hidden && deck.src !== src && !deck.paused && !deck.seeking &&
+        deck.dataset.trackId === 'bg-1' && deck.currentTime > time + 0.1;
+    }, offline, { timeout: 4000 });
+    await page.evaluate(id => { delete document.getElementById(id).error; }, cut.id);
+
     // Pausar desde la pantalla bloqueada debe ser síncrono, sin esperar timers.
     const pausedImmediately = await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
@@ -328,7 +371,7 @@ async function run() {
 
     assert.deepEqual(pageErrors, [], `Errores JS: ${pageErrors.join(' | ')}`);
     console.log('IOS BACKGROUND OK');
-    console.log('  en segundo plano: no cambia src, no salta a YouTube y no pierde la pista');
+    console.log('  en segundo plano conserva audio sano y recupera cortes de red y reconexión en la misma pista');
     console.log(`  al volver: reanuda en ${resumed.time.toFixed(1)} s (no en 0:00)`);
   } finally {
     releaseRelay();

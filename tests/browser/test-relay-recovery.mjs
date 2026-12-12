@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 const port = 5234, base = `http://127.0.0.1:${port}`, relay = 'https://yt.chocolatemoo53.com';
 const primaryRelay = 'https://eu.yt.chocolatemoo53.com';
-const track = { id: 'recovery-1', title: 'Cancion original', artist: 'Artista', duration: 20 };
+const track = { id: 'recovery-1', title: 'Cancion original', artist: 'Artista y Grupo', duration: 20 };
+const slow = { id: 'slow-region', title: 'Región lenta', artist: 'Grupo', duration: 20 };
 const peligrosa = { id: '3Z8vF0Ppwa4', title: 'Peligrosa', artist: 'FloyyMenor', duration: 135 };
 const peligrosaAlbum = 'o_ROEXRusYA';
 const wav = Buffer.alloc(44 + 20 * 8000 * 2);
@@ -35,7 +36,8 @@ try {
     if (url.origin === base) {
       if (url.pathname === '/api/search') {
         if (url.searchParams.get('q') === 'reintento' && !catalogAvailable) return json(route, { items: [], error: 'upstream' }, 503);
-        const selected = url.searchParams.get('q') === 'Peligrosa' ? peligrosa : track;
+        const selected = url.searchParams.get('q') === 'Peligrosa' ? peligrosa :
+          url.searchParams.get('q') === 'lenta' ? slow : track;
         return json(route, { tracks: [selected], items: [selected] });
       }
       if (url.pathname === '/api/relay-info') return json(route, {
@@ -64,13 +66,15 @@ try {
         if (url.origin === primaryRelay) {
           return json(route, [
             { ...alias, videoId: 'invalid-remix', title: `${track.title} (Remix)` },
-            { ...alias, videoId: 'invalid-artist', author: 'Otra persona' }
+            { ...alias, videoId: 'invalid-artist', author: 'Otra persona' },
+            { ...alias, videoId: 'invalid-substring', author: 'Art' }
           ]);
         }
-        return json(route, [{ ...alias, videoId: 'recovery-alias' }]);
+        return json(route, [{ ...alias, author: 'Artista & Grupo', videoId: 'recovery-alias' }]);
       }
       if (url.pathname.startsWith('/api/v1/videos/')) {
         const id = url.pathname.split('/').at(-1);
+        if (id === slow.id && url.origin === primaryRelay) return;
         if (id === peligrosa.id) {
           peligrosaAttempts.push('relay-original');
           return json(route, { adaptiveFormats: [] });
@@ -84,6 +88,7 @@ try {
         return json(route, { adaptiveFormats: formats });
       }
       if (url.pathname === `/audio/${peligrosaAlbum}.m4a`) return audio(route);
+      if (url.pathname === `/audio/${slow.id}.m4a`) return audio(route);
       if (url.origin === primaryRelay && url.pathname.startsWith('/audio/')) {
         if (url.pathname.endsWith('-aac48.m4a') && !failed) return audio(route);
         checkedPrimaryAudio ||= request.headers().range === 'bytes=0-31';
@@ -98,10 +103,13 @@ try {
   await page.locator('[data-nav="search"]').first().click();
   await page.locator('#searchInput').fill('recuperacion');
   await page.locator('#searchResultsList [data-search-idx]').first().click();
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('audio')).some(a => !a.paused && a.currentTime > 0.7 && a.src.includes('/audio/recovery-1-aac48.m4a')));
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('audio')).some(a => !a.paused && a.currentTime > 1.5 && a.src.includes('/audio/recovery-1-aac48.m4a')));
   assert.equal(checkedPrimaryAudio, true, 'Los metadatos válidos no bastan si el relay no entrega audio');
   failed = true;
   await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
     const deck = Array.from(document.querySelectorAll('audio')).find(a => !a.paused && a.currentTime > 0.5);
     const src = deck.src;
     const position = deck.currentTime;
@@ -119,6 +127,12 @@ try {
   assert.deepEqual(invalidAliasRequests, [], 'Solo se prueba audio de una grabación que coincide');
   const report = await page.evaluate(() => window.FreeSongDiag.report());
   assert.ok(report.events.some(event => event.name === 'relay-alt' && event.data.videoId === 'recovery-alias'));
+  assert.ok(report.events.some(event => event.name === 'stream-fail' && event.data.reason === 'stalled' && event.data.bg));
+  await page.evaluate(() => {
+    delete document.hidden;
+    delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
 
   await page.locator('#searchInput').fill('Peligrosa');
   await page.evaluate(() => {
@@ -152,6 +166,10 @@ try {
   catalogAvailable = true;
   await page.getByRole('button', { name: 'Reintentar búsqueda' }).click();
   await page.locator('#searchResultsList [data-vid="recovery-1"]').waitFor();
+  await page.locator('#searchInput').fill('lenta');
+  await page.locator('#searchResultsList').getByText(slow.title, { exact: true }).click();
+  await page.waitForFunction(id => Array.from(document.querySelectorAll('audio')).some(a =>
+    !a.paused && a.currentTime > 0.25 && a.src.endsWith('/audio/' + id + '.m4a')), slow.id, { timeout: 4200 });
   assert.deepEqual(errors, []);
   console.log('RECUPERACIÓN RELAY OK: AAC alternativo, búsqueda por grabación y versión de álbum verificada');
 } finally { await browser?.close(); server.kill(); }
