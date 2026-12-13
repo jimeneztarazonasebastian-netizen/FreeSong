@@ -1,7 +1,7 @@
 # Pendientes de FreeSong
 
-Estado al 12 de diciembre de 2026. La web y la PWA usan la versión 3.10.0.
-La descarga del IPA corresponde a 3.10.0, compilación 135. La [auditoría](docs/auditoria.md) contiene la nota,
+Estado al 13 de diciembre de 2026. La web y la PWA usan la versión 3.10.2.
+La descarga del IPA corresponde a 3.10.2, compilación 137. La [auditoría](docs/auditoria.md) contiene la nota,
 la evidencia y los límites. El [historial](docs/historial/) conserva las
 decisiones y las comprobaciones de revisiones anteriores.
 
@@ -12,10 +12,15 @@ decisiones y las comprobaciones de revisiones anteriores.
   pausa voluntaria y conservación de la publicación entre rangos del respaldo.
 - [ ] Repetir 20 búsquedas en tres horarios y registrar el primer intento.
   Meta de cierre propuesta de 19 arranques por ronda, mediana de hasta 5 s
-  y ninguna sustitución incorrecta. La primera muestra de 3.10.0 dio 18/20.
-- [ ] Volver a medir la mezcla con Render en reposo. En la primera prueba
-  del 12 de diciembre el inicio HLS dio 502 y se recuperó la primera pista
-  en audio directo. El segundo intento sí completó el fundido.
+  y ninguna sustitución incorrecta. Las [rondas del 13 de diciembre](docs/prueba-reproduccion-2026-12-13.md)
+  se hicieron la misma tarde. Falta comprobar la disponibilidad en otros horarios.
+- [ ] Revisar los tiempos de espera variables del relay. En la última ronda
+  arrancaron 19 de 20 pistas. «Without Me» superó los 30 s y en una prueba
+  separada arrancó en 2,92 s. La pista estaba disponible en las dos rondas previas.
+- [x] Medir la mezcla con Render en reposo. La PWA 3.10.2 inició el audio en
+  18,20 s y completó el fundido de Rick Astley a «Overkill» con la página oculta.
+- [ ] Reducir la espera de arranque en frío y comprobar que el primer toque
+  conserva la misma sesión de audio al ocultar la PWA.
 - [ ] Completar la cola de 30 minutos en la PWA instalada, bloqueando el iPhone
   inmediatamente tras tocar Play. Confirmar al menos un paso más allá de la
   tercera pista, el fundido y los controles de bloqueo. Repetir con Wi‑Fi,
@@ -47,7 +52,7 @@ decisiones y las comprobaciones de revisiones anteriores.
   devolvió 502. El 10 de diciembre se completó el fundido en dos pruebas
   posteriores y la disponibilidad siguió variando entre intentos.
   [Mediciones](docs/prueba-reproduccion-2026-12-10.md)
-- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.10.0, compilación 135.
+- [x] Actualizar la [descarga pública del IPA](https://freesong-pied.vercel.app/FreeSong.ipa) a 3.10.2, compilación 137.
 - [ ] Probar el IPA vigente en hardware, con controles de bloqueo, auriculares,
   llamadas y descargas ya guardadas en modo avión.
 - [ ] Probar listas y Me gusta con una cuenta externa. Confirmar que

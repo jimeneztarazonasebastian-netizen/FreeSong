@@ -1,4 +1,17 @@
-# Auditoría de FreeSong 3.9.56
+# Auditoría de FreeSong
+
+## Revisión del 13 de diciembre de 2026 · PWA 3.10.2
+
+El [informe de reproducción](prueba-reproduccion-2026-12-13.md) separa los
+arranques con un toque de las repeticiones manuales. En la última ronda
+arrancaron 19 de 20 pistas, con una mediana de 2,76 s. «Without Me» necesitó
+otro intento. La mezcla real pasó con la página oculta y el primer audio
+con Render en reposo tardó 18,20 s.
+
+Pasaron las pruebas locales de la web y el mezclador. La auditoría de
+dependencias de npm no informó vulnerabilidades conocidas. Se comprobó
+el [IPA 137](ios.md) y la huella del archivo público. Quedan las pruebas
+de hardware y los [criterios para cerrar la beta](../PENDIENTES.md).
 
 ## Simulaciones del 8 de diciembre de 2026 · PWA 3.9.59
 
