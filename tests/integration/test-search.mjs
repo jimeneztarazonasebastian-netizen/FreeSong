@@ -35,6 +35,26 @@ try {
   assert.equal(body.items[0].id, id);
   assert.equal(body.items[0].album, 'Meteora');
   assert.equal(queries.filter(query => query === 'numb linkin park').length, 1);
+
+  const overkill = { id: '6kPrmyl', title: 'Overkill', user: { name: 'Rubberband$', private: 'omit' },
+    duration: 291, is_streamable: true, is_stream_gated: false, access: { stream: true } };
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    assert.equal(url.origin + url.pathname, 'https://api.audius.co/v1/tracks/search');
+    assert.equal(url.searchParams.get('query'), 'Overkill Rubberband$');
+    return Response.json({ data: [overkill, { ...overkill, is_stream_gated: true },
+      { ...overkill, access: { stream: false } }, { ...overkill, id: 'bad/id' }, { ...overkill, is_streamable: false }] });
+  };
+  const request = { url: '/api/search?type=audius&q=Overkill+Rubberband%24' };
+  const hits = await search(request);
+  assert.equal(hits.status, 200);
+  const { data } = await hits.json();
+  assert.deepEqual(data.map(t => t.id), ['6kPrmyl']);
+  assert.deepEqual(data[0].user, { name: 'Rubberband$' });
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  const failed = await search(request);
+  assert.equal(failed.status, 502);
+  assert.match(failed.headers.get('cache-control'), /no-store/);
 } finally {
   globalThis.fetch = originalFetch;
 }

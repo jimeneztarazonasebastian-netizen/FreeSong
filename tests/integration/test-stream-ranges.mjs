@@ -245,6 +245,22 @@ try {
     url: '/api/stream?id=' + catalogId + '&itag=140&title=Numb&artist=Linkin%20Park&dur=188' });
   assert.equal(catalog.status, 206);
   assert.deepEqual(opened, [catalogId, numbAlbum, 'same-song']);
+
+  opened.length = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.pathname.startsWith('/api/v1/videos/')) {
+      const id = url.pathname.split('/').at(-1);
+      opened.push(id);
+      if (id === 'lYBUbBu4W08') return new Response(null, { status: 502 });
+      return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
+    }
+    return new Response('abc', { status: 206, headers: { 'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-2/10' } });
+  };
+  const rick = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
+    url: '/api/stream?id=lYBUbBu4W08&itag=140&audio=1' });
+  assert.equal(rick.status, 206);
+  assert.deepEqual(opened, ['lYBUbBu4W08', 'dQw4w9WgXcQ']);
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
@@ -255,4 +271,9 @@ const fragments = await handler({ method: 'GET', headers: { range: 'bytes=0-2' }
 assert.equal(fragments.status, 307);
 assert.equal(fragments.headers.get('location'), 'https://api.audius.co/v1/tracks/V66vyPP/stream?app_name=FreeSong');
 assert.equal(fragments.headers.get('cache-control'), 'no-store');
+const overkill = await handler({ method: 'GET', headers: { range: 'bytes=100-120' },
+  url: '/api/stream?id=audius%3A6kPrmyl&backup=1&r=1797082676519' });
+assert.equal(overkill.status, 307);
+assert.equal(overkill.headers.get('location'), 'https://api.audius.co/v1/tracks/6kPrmyl/stream?app_name=FreeSong&r=1797082676519');
+assert.equal(overkill.headers.get('cache-control'), 'no-store');
 console.log('STREAM RANGES OK: rangos de Safari, 416, cambio de relay, créditos y grabación verificada');

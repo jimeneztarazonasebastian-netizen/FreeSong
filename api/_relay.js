@@ -9,6 +9,16 @@
 //
 // INVIDIOUS_INSTANCES permite añadir o reemplazar la lista (separada por comas).
 
+import { verifiedRecordingAlternates } from '../services/mixer/recording-alternates.mjs';
+
+// El proxy y el reproductor admiten también el videoclip oficial del mismo
+// sencillo. El mezclador conserva sus propias preferencias de audio de álbum.
+export const streamAlternates = Object.freeze({
+  ...verifiedRecordingAlternates,
+  lYBUbBu4W08: 'dQw4w9WgXcQ', // Rick Astley, Never Gonna Give You Up (3:34)
+  dQw4w9WgXcQ: 'lYBUbBu4W08'
+});
+
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15';
 

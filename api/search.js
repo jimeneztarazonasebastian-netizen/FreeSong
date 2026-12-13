@@ -1,11 +1,39 @@
 // api/search.js - Búsqueda multicategoría estilo SimpMusic con filtros y paginación
 import { fetchYt, SEARCH_FILTERS, parseDuration, cleanThumb, getRunsText, sendJson } from './_yt.js';
 
+// Respaldo de búsqueda desde Vercel cuando la consulta directa falla en el
+// dispositivo. No reenviar perfiles, credenciales ni enlaces de reproducción.
+async function searchAudius(query, res) {
+  if (typeof query !== 'string' || !query.trim() || query.length > 200) {
+    return sendJson(res, { error: 'Consulta de Audius inválida' }, 400);
+  }
+  const params = new URLSearchParams({ query: query.trim(), app_name: 'FreeSong', limit: '20' });
+  try {
+    const response = await fetch('https://api.audius.co/v1/tracks/search?' + params, {
+      signal: AbortSignal.timeout(3500), headers: { Accept: 'application/json' }
+    });
+    if (!response.ok) return sendJson(res, { error: 'Audius no respondió' }, response.status === 429 ? 429 : 502);
+    const page = await response.json();
+    if (!Array.isArray(page?.data)) throw new Error('Respuesta incompleta');
+    const data = page.data.filter(t => t?.is_streamable === true && !t.is_stream_gated &&
+      t.access?.stream !== false && /^[A-Za-z0-9]{1,32}$/.test(t.id || '') &&
+      typeof t.title === 'string' && typeof t.user?.name === 'string')
+      .slice(0, 20).map(t => ({
+        id: t.id, title: t.title, user: { name: t.user.name }, duration: Number(t.duration) || 0,
+        artwork: { '150x150': t.artwork?.['150x150'] || '' }, is_streamable: true
+      }));
+    return sendJson(res, { data }, 200, data.length ? 120 : 0);
+  } catch {
+    return sendJson(res, { error: 'No se pudo consultar Audius' }, 502);
+  }
+}
+
 export default async function handler(req, res) {
   const urlObj = new URL(req.url, 'http://localhost');
   const query = (req.query && req.query.q) || urlObj.searchParams.get('q');
   const type = ((req.query && req.query.type) || urlObj.searchParams.get('type') || 'songs').toLowerCase();
   const continuation = (req.query && req.query.continuation) || urlObj.searchParams.get('continuation');
+  if (type === 'audius') return searchAudius(query, res);
 
   if (!query && !continuation) {
     return sendJson(res, { error: 'Falta término de búsqueda o continuation token', tracks: [], items: [] }, 400);

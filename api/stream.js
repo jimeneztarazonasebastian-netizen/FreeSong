@@ -4,8 +4,7 @@
 import { Readable } from 'stream';
 import { fetchYt, getRunsText, normalizeCookieInput, parseDuration } from './_yt.js';
 import { getAudioBuffer, getCookie, resolveMwebAudio } from './_hls.js';
-import { relayMediaUrl, resolveRelayAudio, relayInstances } from './_relay.js';
-import { verifiedRecordingAlternate } from '../services/mixer/recording-alternates.mjs';
+import { relayMediaUrl, resolveRelayAudio, relayInstances, streamAlternates } from './_relay.js';
 
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const URL_TTL_MS = 30 * 60 * 1000; // 30 minutos de caché en memoria serverless
@@ -561,7 +560,7 @@ async function getUpstream(videoId, itag, range, backupIndex, title = '', artist
   const attempt = backupIndex && /^\d{13}$/.test(retry) ? `:retry:${backupIndex}:${retry}` : '';
   const cacheKey = `${videoId}:${itag}${audioOnly ? ':a' : ''}${attempt}`;
   const errors = [];
-  const knownAlternate = verifiedRecordingAlternate(videoId);
+  const knownAlternate = Object.hasOwn(streamAlternates, videoId) ? streamAlternates[videoId] : null;
 
   // 1. URL ya resuelta: evita pedir metadatos en cada fragmento de la canción.
   const cached = urlCache.get(cacheKey);
@@ -830,7 +829,10 @@ export default async function handler(req, res) {
   const audiusId = /^audius:([A-Za-z0-9]{1,32})$/.exec(videoId || '')?.[1] ||
     (backupIndex && !prewarm && audiusBackups.get(videoId));
   if (audiusId && !full && ['GET', 'HEAD'].includes(req.method)) {
-    const location = 'https://api.audius.co/v1/tracks/' + audiusId + '/stream?app_name=FreeSong';
+    // Un reintento de Audius debe pedir una redirección nueva. El mismo
+    // identificador se mantiene al solicitar los siguientes rangos.
+    const fresh = backupIndex && videoId.startsWith('audius:') && /^\d{13}$/.test(param('r')) ? '&r=' + param('r') : '';
+    const location = 'https://api.audius.co/v1/tracks/' + audiusId + '/stream?app_name=FreeSong' + fresh;
     if (node) {
       res.statusCode = 307;
       res.setHeader('Location', location);

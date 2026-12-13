@@ -3,9 +3,8 @@
 // hay configuradas y si existe la cookie de YouTube. No expone valores sensibles.
 // También atiende /api/relay-info mediante rewrite para no exceder el límite de 12 funciones de Vercel Hobby.
 import { fetchYt, SEARCH_FILTERS, sendJson } from './_yt.js';
-import { relayInstances } from './_relay.js';
+import { relayInstances, streamAlternates } from './_relay.js';
 import { mixerControl } from './_mixer.js';
-import { verifiedRecordingAlternates } from '../services/mixer/recording-alternates.mjs';
 
 export default async function handler(req, res) {
   const urlObj = new URL(req.url, 'http://localhost');
@@ -14,7 +13,7 @@ export default async function handler(req, res) {
 
   // Si se solicita información de relays (/api/relay-info o ?relay=1)
   if (urlObj.searchParams.get('relay') === '1' || urlObj.pathname.includes('relay')) {
-    const body = { instances: relays, recordingAlternates: verifiedRecordingAlternates };
+    const body = { instances: relays, recordingAlternates: streamAlternates };
     return sendJson(res, body, 200, 300);
   }
 
@@ -48,7 +47,7 @@ export default async function handler(req, res) {
   return sendJson(res, {
     ok,
     checkedAt: new Date().toISOString(),
-    version: '3.10.0',
+    version: '3.10.1',
     engine: {
       name: 'YouTube Music (InnerTube)',
       reachable,

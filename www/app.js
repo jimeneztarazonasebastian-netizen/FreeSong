@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.10.0 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.10.1 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.10.0';
+  const APP_VERSION = '3.10.1';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -1176,9 +1176,12 @@
     unavailableTrack = track || null;
     const link = $('streamFallbackLink');
     const available = /^[A-Za-z0-9_-]{11}$/.test(track?.id || '') && navigator.onLine !== false;
+    const retryAudius = !!track && isAudiusTrack(track) && navigator.onLine !== false;
     if (available) link.href = 'https://www.youtube.com/watch?v=' + track.id;
     else link.removeAttribute('href');
-    $('streamFallback').classList.toggle('hidden', !available);
+    link.classList.toggle('hidden', !available);
+    $('streamFallbackAudius')?.classList.toggle('hidden', !!nativeAudio || retryAudius);
+    $('streamFallback').classList.toggle('hidden', !available && !retryAudius);
   }
 
   $('streamFallbackLink').addEventListener('click', (event) => {
@@ -1218,7 +1221,6 @@
       executeSearch(input.value);
     }
   });
-  $('streamFallbackAudius')?.classList.toggle('hidden', !!nativeAudio);
 
   function stopAfterStreamFailures() {
     Diag.inc('stops');
@@ -1319,7 +1321,8 @@
       }
       console.warn('Watchdog: el audio no arrancó, ejecutando fallback...');
       try { p.volume = S.audioNormalize ? 0.88 : 1.0; } catch {}
-      handleStreamFailure(track, p);
+      const stalledAt = !p.paused && !p.seeking && p.readyState < 3 ? p.currentTime : undefined;
+      handleStreamFailure(track, p, { stalledAt });
     }, delayMs);
   }
 
@@ -1363,15 +1366,6 @@
   // con `backup` responde en 1-2 s.
   async function handleStreamFailure(track, deck, { stalledAt, savedPosition = 0 } = {}) {
     if (nativeAudio || queueMix?.active || userIntentionalPause) return;
-    if (isAudiusTrack(track)) {
-      userIntentionalPause = true;
-      S.isPlaying = false;
-      deck?.pause();
-      updatePlayPauseIcons(false, false);
-      showToast('Audius no pudo reproducir esta canción. Toca reproducir para reintentar.');
-      unavailableTrack = track;
-      return;
-    }
     // Con YouTube Web controlando el audio, los errores del deck HTML5 ya no
     // son relevantes (se vació a propósito).
     if (isYtMode) return;
@@ -1512,12 +1506,34 @@
         if (S.queue[S.currentIndex] !== track) return;
         armAutoPlayRetry(track, player);
       };
+      if (isAudiusTrack(track)) {
+        // Las redirecciones de Audius caducan. Reabrir la misma pista sin
+        // pasar su identificador al motor de YouTube ni guardar el audio.
+        const attempts = track._audiusRetries || 0;
+        if (attempts < 2) {
+          if (attempts) await new Promise(resolve => setTimeout(resolve, 650));
+          if (!canRecover()) return;
+          track._audiusRetries = attempts + 1;
+          const retryUrl = buildStreamUrl(track, attempts + 1);
+          Diag.log('audius-retry', { id: track.id, attempt: attempts + 1, at: Math.round(resumeAt) });
+          if (switchPlayerSource(player, retryUrl, resumeAt, retryIfRejected)) {
+            armStreamWatchdog(track, 7000);
+            return;
+          }
+        }
+        if (isIOSDevice && isBackground() && resumeAt >= 1) {
+          defer();
+          return;
+        }
+        stopAfterStreamFailures();
+        return;
+      }
       if (step >= 1) {
         // Prueba otra publicación de la misma canción antes de agotar el audio.
         if (!track._altTried && !isDownloaded(track.id) && navigator.onLine !== false) {
           track._altTried = true;
           const alt = await Promise.race([
-            resolveRelayAlternative(track).catch(() => null),
+            recoverRelaySource(track, failedSource).catch(() => null),
             new Promise((resolve) => setTimeout(() => resolve(null), 4500))
           ]);
           if (!canRecover()) return;
@@ -1750,7 +1766,7 @@
       const canRecover = () => track && S.queue[S.currentIndex] === track && idx === activeDeckIdx &&
         !nativeAudio && !isYtMode && !queueMix?.active && !isCrossfading && !isTransitioningTrack &&
         S.isPlaying && !userIntentionalPause && !deck.paused && !deck.ended && !deck.seeking &&
-        !isAudiusTrack(track) && deck.currentTime > 0.5 && deck.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+        deck.currentTime > 0 && deck.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
       if (bufferingTimer !== null || !canRecover()) return;
       const position = deck.currentTime;
       const src = deck.src;
@@ -1819,7 +1835,8 @@
           playingTrack._fallbackStep = 0;
           if (pendingStartId && pendingStartId === playingTrack.id) {
             const local = playingSrc.startsWith('blob:') || playingSrc.includes('/offline-audio/');
-            recordAudioStart(playingTrack.id, local ? 'offline' : isDirectRelayUrl(playingSrc) ? 'relay' : 'proxy');
+            recordAudioStart(playingTrack.id, local ? 'offline' : isAudiusTrack(playingTrack) ? 'audius' :
+              isDirectRelayUrl(playingSrc) ? 'relay' : 'proxy');
           }
         }
       }
@@ -2213,7 +2230,7 @@
   const relayRecordingAlternates = new Map();
   const relaySources = new Map(); // `${videoId}:${itag}` -> { url, size, expires }
   const relayPending = new Map();
-  const relaySourceFailures = new Map(); // evita repetir el 500 de un vídeo que no existe
+  const relaySourceFailures = new Map(); // { until, transient } por grabación y calidad
   const RELAY_FAIL_TTL_MS = 90 * 1000;
   let relayUpgradeToken = 0;
 
@@ -2337,12 +2354,13 @@
     }
     const cached = relaySources.get(cacheKey);
     if (cached && cached.expires > Date.now()) return cached;
-    if ((relaySourceFailures.get(cacheKey) || 0) > Date.now()) return null;
+    if (relaySourceFailures.get(cacheKey)?.until > Date.now()) return null;
     if (relayPending.has(cacheKey)) return relayPending.get(cacheKey);
 
     const task = (async () => {
       const bases = loadRelayBases();
       let transient = false;
+      let limited = false;
       const lookup = async (base, ctrl) => {
         let timedOut = false;
         try {
@@ -2400,6 +2418,7 @@
           };
         } catch (err) {
           if (!ctrl.signal.aborted || timedOut) {
+            if (err.status === 429) limited = true;
             if (timedOut || err.name === 'TypeError' || err.status >= 500 || err.status === 408) transient = true;
             Diag.log('relay-fail', { id: videoId, host: describeAudioSource(base), status: err.status || 0, timedOut, e: err });
           }
@@ -2425,7 +2444,10 @@
             ]).then(winner => {
               if (winner) return winner;
               // Una precarga puede haberse convertido en reproducción al tocar el resultado.
-              if (S.queue[S.currentIndex]?.id !== videoId) return primary.catch(() => lookup(secondaryBase, other));
+              const selected = S.queue[S.currentIndex]?.id;
+              if (selected !== videoId && relayRecordingAlternates.get(selected) !== videoId) {
+                return primary.catch(() => lookup(secondaryBase, other));
+              }
               return lookup(secondaryBase, other);
             });
             source = await Promise.any([primary, second]);
@@ -2447,7 +2469,10 @@
           other.abort();
         }
       }
-      relaySourceFailures.set(cacheKey, Date.now() + (transient ? 4000 : RELAY_FAIL_TTL_MS));
+      relaySourceFailures.set(cacheKey, {
+        transient: transient && !limited,
+        until: Date.now() + (transient && !limited ? 4000 : RELAY_FAIL_TTL_MS)
+      });
       if (relaySourceFailures.size > 200) {
         relaySourceFailures.delete(relaySourceFailures.keys().next().value);
       }
@@ -2518,6 +2543,22 @@
   }
 
   const relayAltPending = new Map();
+  async function recoverRelaySource(track, failedSource) {
+    const key = `${track.id}:${S.audioQuality || ''}`;
+    const retry = relaySourceFailures.get(key)?.transient && manuallySelectedTrack === track;
+    const alternate = resolveRelayAlternative(track);
+    if (!retry) return alternate;
+    // La precarga pudo recibir un 502 antes del toque. Al agotar el proxy,
+    // repetir una vez la fuente elegida sin bloquear una alternativa válida.
+    relaySourceFailures.delete(key);
+    const direct = resolveRelaySource(track.id, S.audioQuality, isDirectRelayUrl(failedSource) ? failedSource : '');
+    return Promise.any([direct, alternate].map(async request => {
+      const source = await request;
+      if (!source?.url || source.url === failedSource) throw new Error('Fuente agotada');
+      return source;
+    })).catch(() => null);
+  }
+
   function resolveRelayAlternative(track) {
     if (!track || !track.id || !track.title) return Promise.resolve(null);
     const quality = S.audioQuality;
@@ -2906,7 +2947,7 @@
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error('El catálogo no respondió');
+      if (!response.ok) throw Object.assign(new Error('El catálogo no respondió'), { status: response.status });
       return await response.json();
     } finally {
       clearTimeout(timer);
@@ -4316,6 +4357,7 @@
 
     userIntentionalPause = false;
     track._fallbackStep = 0;
+    track._audiusRetries = 0;
     track._altTried = false;
     track._blobTried = false;
     lastKnownPosition = { id: track.id, seconds: 0, at: Date.now() };
@@ -8793,9 +8835,26 @@
     });
   }
 
-  async function readSearchPage(query, type, continuation, signal) {
+  async function searchAudiusTracks(query, signal, matches = null) {
     const audiusUrl = 'https://api.audius.co/v1/tracks/search?' + new URLSearchParams({ query, app_name: 'FreeSong', limit: '20' });
-    if (type === 'audius') return { items: parseAudiusSearchTracks(await fetchTimedJson(audiusUrl, 8000, signal)) };
+    const parse = data => {
+      const tracks = parseAudiusSearchTracks(data);
+      return matches ? tracks.filter(matches) : tracks;
+    };
+    try {
+      const direct = await fetchTimedJson(audiusUrl, matches ? 2800 : 4000, signal);
+      const items = parse(direct);
+      if (Array.isArray(direct?.data) && (direct.data.length || !matches)) return items;
+    } catch (error) {
+      if (signal?.aborted || (error.status >= 400 && error.status < 500)) throw error;
+    }
+    if (signal?.aborted) return [];
+    const backup = '/api/search?' + new URLSearchParams({ type: 'audius', q: query });
+    return parse(await fetchTimedJson(backup, 4200, signal));
+  }
+
+  async function readSearchPage(query, type, continuation, signal) {
+    if (type === 'audius') return { items: await searchAudiusTracks(query, signal) };
 
     const params = new URLSearchParams({ q: query, type });
     if (continuation) params.set('continuation', continuation);
@@ -8818,7 +8877,7 @@
     };
     if (original.slice(0, 5).some(matches)) return page;
     try {
-      const extra = parseAudiusSearchTracks(await fetchTimedJson(audiusUrl, 2800, signal)).filter(matches);
+      const extra = await searchAudiusTracks(query, signal, matches);
       if (extra.length) return { ...page, items: [...extra, ...original] };
     } catch (error) {
       if (signal?.aborted) throw error;
