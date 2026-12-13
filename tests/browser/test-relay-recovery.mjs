@@ -9,6 +9,8 @@ const track = { id: 'recovery-1', title: 'Cancion original', artist: 'Artista y 
 const slow = { id: 'slow-region', title: 'Región lenta', artist: 'Grupo', duration: 20 };
 const rick = { id: 'lYBUbBu4W08', title: 'Never Gonna Give You Up', artist: 'Rick Astley', duration: 214 };
 const official = 'dQw4w9WgXcQ';
+const intermittent = { id: 'bfl76Sr-Rsk', title: 'Stereo Love', artist: 'Edward Maya', duration: 322 };
+let relayAttempts = 0;
 const peligrosa = { id: '3Z8vF0Ppwa4', title: 'Peligrosa', artist: 'FloyyMenor', duration: 135 };
 const peligrosaAlbum = 'o_ROEXRusYA';
 const wav = Buffer.alloc(44 + 20 * 8000 * 2);
@@ -47,6 +49,7 @@ try {
           return json(route, audiusResults);
         }
         if (url.searchParams.get('q') === 'Rick Astley') return json(route, { items: [rick] });
+        if (url.searchParams.get('q') === 'Stereo Love') return json(route, { items: [intermittent] });
         if (url.searchParams.get('q') === 'reintento' && !catalogAvailable) return json(route, { items: [], error: 'upstream' }, 503);
         const selected = url.searchParams.get('q') === 'Peligrosa' ? peligrosa :
           url.searchParams.get('q') === 'lenta' ? slow : track;
@@ -80,6 +83,7 @@ try {
     }
     if (url.origin === primaryRelay || url.origin === relay) {
       if (url.pathname === '/api/v1/search') {
+        if (url.searchParams.get('q')?.startsWith('Stereo Love')) return json(route, []);
         if (url.searchParams.get('q')?.startsWith('Peligrosa ')) {
           peligrosaAttempts.push('generic-search');
           return json(route, []);
@@ -97,6 +101,7 @@ try {
       }
       if (url.pathname.startsWith('/api/v1/videos/')) {
         const id = url.pathname.split('/').at(-1);
+        if (id === intermittent.id && ++relayAttempts <= 4) return json(route, {}, 502);
         if (id === rick.id) return json(route, {}, 502);
         if (id === slow.id && url.origin === primaryRelay) return;
         if (id === peligrosa.id) {
@@ -112,7 +117,7 @@ try {
         return json(route, { adaptiveFormats: formats });
       }
       if (url.pathname === `/audio/${peligrosaAlbum}.m4a` || url.pathname === `/audio/${official}.m4a`) return audio(route);
-      if (url.pathname === `/audio/${slow.id}.m4a`) return audio(route);
+      if ([slow.id, intermittent.id].some(id => url.pathname === `/audio/${id}.m4a`)) return audio(route);
       if (url.origin === primaryRelay && url.pathname.startsWith('/audio/')) {
         if (url.pathname.endsWith('-aac48.m4a') && !failed) return audio(route);
         checkedPrimaryAudio ||= request.headers().range === 'bytes=0-31';
@@ -224,6 +229,22 @@ try {
   await page.locator('#searchResultsList').getByText(slow.title, { exact: true }).click();
   await page.waitForFunction(id => Array.from(document.querySelectorAll('audio')).some(a =>
     !a.paused && a.currentTime > 0.25 && a.src.endsWith('/audio/' + id + '.m4a')), slow.id, { timeout: 4200 });
+  // Dos rondas de 502 en ambas regiones. El usuario pulsa una sola vez y bloquea.
+  await page.locator('#searchInput').fill('Stereo Love');
+  await page.locator('#searchResultsList [data-vid="bfl76Sr-Rsk"]').waitFor();
+  await page.evaluate(() => {
+    document.getElementById('searchResultsList').addEventListener('click', () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, { once: true });
+  });
+  await page.locator('#searchResultsList [data-search-idx="0"]').click();
+  await page.waitForFunction(id => document.hidden && Array.from(document.querySelectorAll('audio')).some(a =>
+    a.dataset.trackId === id && !a.paused && a.currentTime > 0.5 && a.src.endsWith('/audio/' + id + '.m4a')),
+    intermittent.id, { timeout: 9500 });
+  assert.equal(relayAttempts, 5);
+  assert.equal(await page.evaluate(() => window.FreeSongDiag.report().events.filter(e => e.name === 'relay-start-retry').length), 1);
   assert.deepEqual(errors, []);
   console.log('RECUPERACIÓN RELAY OK: AAC alternativo, búsqueda por grabación y versión de álbum verificada');
 } finally { await browser?.close(); server.kill(); }

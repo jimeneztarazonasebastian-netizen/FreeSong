@@ -73,6 +73,13 @@ async function measure(browser, title, artist) {
     result.rank = idx + 1;
     result.chosen = list[idx].id;
     phase = 'play';
+    await page.evaluate(() => {
+      const warning = document.getElementById('streamFallback');
+      window.sawUnavailable = false;
+      new MutationObserver(() => {
+        if (!warning.classList.contains('hidden')) window.sawUnavailable = true;
+      }).observe(warning, { attributes: true, attributeFilter: ['class'] });
+    });
     const start = Date.now();
     await rows.nth(idx).locator('button:has(use[href="#i-play"])').tap({ timeout: 5000 });
     const advance = (seconds, timeout) => page.waitForFunction(({ id, seconds }) => {
@@ -84,13 +91,15 @@ async function measure(browser, title, artist) {
     result.playMs = Date.now() - start;
     phase = 'advance';
     await advance(4, 12000);
+    phase = 'unavailable';
+    if (await page.evaluate(() => window.sawUnavailable)) throw new Error('unavailable');
     result.ok = true;
   } catch (error) {
     result.phase = phase;
     result.code = error.name === 'TimeoutError' ? 'timeout' : error.message === 'no_match' ? 'no_match' : error.name;
   } finally {
     result.events = await page.evaluate(() => window.FreeSongDiag?.report().events
-      .filter(e => ['audio-start', 'audius-retry', 'relay-alt', 'stream-fail'].includes(e.name))
+      .filter(e => ['audio-start', 'audius-retry', 'relay-alt', 'relay-start-retry', 'stream-fail'].includes(e.name))
       .map(e => e.name)).catch(() => []);
     result.httpErrors = errors;
     await context.close();

@@ -1,4 +1,4 @@
-// FreeSong Web Music Player v3.10.1 para iPhone (iOS) y Web
+// FreeSong Web Music Player v3.10.2 para iPhone (iOS) y Web
 // Motores: Audio Blindado Edge CDN, Modo Offline Cache API, Perfil de Artista, DJ IA ✨, Live Search y Canvas Lyrics Share
 (() => {
   'use strict';
@@ -83,7 +83,7 @@
   const findLyricIndex = (t) => LyricsUtil.findIndex(S.syncedLyrics, t);
 
   // Versión de la app (fuente única) y puente al diagnóstico local.
-  const APP_VERSION = '3.10.1';
+  const APP_VERSION = '3.10.2';
 
   // El diagnóstico vive en www/diag.js para no engordar este archivo. Si no
   // cargara por cualquier motivo, la app sigue igual: las métricas se ignoran.
@@ -1532,11 +1532,30 @@
         // Prueba otra publicación de la misma canción antes de agotar el audio.
         if (!track._altTried && !isDownloaded(track.id) && navigator.onLine !== false) {
           track._altTried = true;
-          const alt = await Promise.race([
-            recoverRelaySource(track, failedSource).catch(() => null),
+          const recoverySource = recoverRelaySource(track, failedSource).catch(() => null);
+          let alt = await Promise.race([
+            recoverySource,
             new Promise((resolve) => setTimeout(() => resolve(null), 4500))
           ]);
           if (!canRecover()) return;
+          // Una región lenta puede validar el primer fragmento después del
+          // límite anterior. Conservar esa petición y dar una última oportunidad
+          // al enlace temporal únicamente antes de que arranque la pista elegida.
+          const key = `${track.id}:${S.audioQuality || ''}`;
+          const pendingStart = manuallySelectedTrack === track && pendingStartId === track.id &&
+            resumeAt < 1 && !(player.currentTime > 0.1) && Date.now() - pendingStartMark < 19000 &&
+            navigator.onLine !== false && navigator.audioSession?.state !== 'interrupted' && http !== 429;
+          if (!alt && pendingStart && (relaySourceFailures.get(key)?.transient || relayPending.has(key))) {
+            await new Promise(resolve => setTimeout(resolve, 900));
+            if (!canRecover() || pendingStartId !== track.id || player.currentTime > 0.1) return;
+            if (relaySourceFailures.get(key)?.transient) relaySourceFailures.delete(key);
+            Diag.log('relay-start-retry', { id: track.id });
+            alt = await Promise.race([
+              firstPlayableRelay([recoverySource, resolveRelaySource(track.id, S.audioQuality)], failedSource),
+              new Promise(resolve => setTimeout(() => resolve(null), 5200))
+            ]);
+            if (!canRecover() || pendingStartId !== track.id || player.currentTime > 0.1) return;
+          }
           if (alt && alt.url) {
             if (S.queue[S.currentIndex] !== track || userIntentionalPause || isYtMode) return;
             rememberRelaySource(track, alt);
@@ -1630,6 +1649,13 @@
       try {
         if (switchPlayerSource(player, nextUrl, resumeAt, retryIfRejected)) {
           armStreamWatchdog(track, 7000);
+          // No esperar a que falle también el proxy para renovar un relay caído.
+          const key = `${track.id}:${S.audioQuality || ''}`;
+          if (!failedOnRelay && resumeAt < 1 && manuallySelectedTrack === track && http !== 429 &&
+              relaySourceFailures.get(key)?.transient && !isBackground() && !isDownloaded(track.id)) {
+            relaySourceFailures.delete(key);
+            upgradePlaybackToRelay(track, player);
+          }
         }
         return;
       } catch {}
@@ -2328,12 +2354,17 @@
     let reader;
     try {
       const response = await fetch(url, { headers: { Range: 'bytes=0-31' }, cache: 'no-store', signal: ctrl.signal });
+      if (response.status === 429) {
+        void response.body?.cancel().catch(() => {});
+        throw Object.assign(new Error('HTTP 429'), { status: 429 });
+      }
       if (!response.body) return false;
       reader = response.body.getReader();
       if (!response.ok || !/^audio\//i.test(response.headers.get('content-type') || '')) return false;
       const { value } = await reader.read();
       return !!value?.length;
-    } catch {
+    } catch (err) {
+      if (err.status === 429) throw err;
       return false;
     } finally {
       clearTimeout(timer);
@@ -2543,20 +2574,28 @@
   }
 
   const relayAltPending = new Map();
+  function firstPlayableRelay(requests, failedSource) {
+    return Promise.any(requests.map(async request => {
+      const source = await request;
+      if (!source?.url || source.url === failedSource) throw new Error('Fuente agotada');
+      return source;
+    })).catch(() => null);
+  }
+
   async function recoverRelaySource(track, failedSource) {
     const key = `${track.id}:${S.audioQuality || ''}`;
     const retry = relaySourceFailures.get(key)?.transient && manuallySelectedTrack === track;
+    const cached = relaySources.get(key);
+    if (cached && cached.expires > Date.now() && cached.url !== failedSource) return cached;
     const alternate = resolveRelayAlternative(track);
+    const pending = relayPending.get(key);
+    if (pending) return firstPlayableRelay([pending, alternate], failedSource);
     if (!retry) return alternate;
     // La precarga pudo recibir un 502 antes del toque. Al agotar el proxy,
     // repetir una vez la fuente elegida sin bloquear una alternativa válida.
     relaySourceFailures.delete(key);
     const direct = resolveRelaySource(track.id, S.audioQuality, isDirectRelayUrl(failedSource) ? failedSource : '');
-    return Promise.any([direct, alternate].map(async request => {
-      const source = await request;
-      if (!source?.url || source.url === failedSource) throw new Error('Fuente agotada');
-      return source;
-    })).catch(() => null);
+    return firstPlayableRelay([direct, alternate], failedSource);
   }
 
   function resolveRelayAlternative(track) {

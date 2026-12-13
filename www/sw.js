@@ -1,6 +1,6 @@
-// Service worker de FreeSong v3.10.1: App Shell local con actualizaciones de fondo
+// Service worker de FreeSong v3.10.2: App Shell local con actualizaciones de fondo
 // Las pistas de audio offline viven en 'freesong-offline-audio-v1' y NUNCA se eliminan.
-const VERSION = 'freesong-v3.10.1';
+const VERSION = 'freesong-v3.10.2';
 const SHELL = [
   './',
   'app.css',
