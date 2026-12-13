@@ -10,16 +10,16 @@ visual que Spotify en todos los dispositivos y estados.
 ## Actualizar el IPA
 
 Desde el iPhone, abre **Ajustes → Acerca de FreeSong → Descargar IPA para iPhone**
-o usa la [descarga directa del IPA 3.10.0](https://freesong-pied.vercel.app/FreeSong.ipa).
+o usa la [descarga directa del IPA 3.10.2](https://freesong-pied.vercel.app/FreeSong.ipa).
 Selecciónalo desde **AltStore → My Apps → + → Descargas** para actualizar la
 instalación con la misma cuenta de Apple. Las bibliotecas de la PWA y del IPA
 son independientes. AltStore firma el IPA para tu cuenta.
 
-El archivo publicado corresponde a la compilación 135 de 3.10.0, con iOS 15
-como versión mínima. [Compilación iOS en GitHub Actions](https://github.com/jimeneztarazonasebastian-netizen/FreeSong/actions/runs/48983179217)
+El archivo publicado corresponde a la compilación 137 de 3.10.2, con iOS 15
+como versión mínima. [Compilación iOS en GitHub Actions](https://github.com/jimeneztarazonasebastian-netizen/FreeSong/actions/runs/49157592447)
 
-El IPA ocupa 2 586 414 bytes. Su SHA-256 es
-`7e61948c7679da0eaa2ec5233a2e640dfa08827c899d99b15b95077fbb61b266`.
+El IPA ocupa 2 588 280 bytes. Su SHA-256 es
+`fd2e7818557450997c8a6727770a2bc1aa61a2f26feb22ba349e27377a1a5a84`.
 El paso posterior a la copia de Capacitor excluye el instalador anterior.
 La compilación comprueba el ejecutable, el identificador, la versión y la
 ausencia de instaladores anidados antes de entregar el archivo.

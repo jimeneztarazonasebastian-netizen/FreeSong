@@ -16,7 +16,9 @@ import { verifiedRecordingAlternates } from '../services/mixer/recording-alterna
 export const streamAlternates = Object.freeze({
   ...verifiedRecordingAlternates,
   lYBUbBu4W08: 'dQw4w9WgXcQ', // Rick Astley, Never Gonna Give You Up (3:34)
-  dQw4w9WgXcQ: 'lYBUbBu4W08'
+  dQw4w9WgXcQ: 'lYBUbBu4W08',
+  tYvFa2ARD24: 'OPf0YbXqDm0', // Mark Ronson y Bruno Mars, Uptown Funk (4:30)
+  OPf0YbXqDm0: 'tYvFa2ARD24'
 });
 
 const UA =

@@ -252,15 +252,18 @@ try {
     if (url.pathname.startsWith('/api/v1/videos/')) {
       const id = url.pathname.split('/').at(-1);
       opened.push(id);
-      if (id === 'lYBUbBu4W08') return new Response(null, { status: 502 });
+      if (['lYBUbBu4W08', 'tYvFa2ARD24'].includes(id)) return new Response(null, { status: 502 });
       return Response.json({ videoId: id, adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', url: '/videoplayback' }] });
     }
     return new Response('abc', { status: 206, headers: { 'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-2/10' } });
   };
-  const rick = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
-    url: '/api/stream?id=lYBUbBu4W08&itag=140&audio=1' });
-  assert.equal(rick.status, 206);
-  assert.deepEqual(opened, ['lYBUbBu4W08', 'dQw4w9WgXcQ']);
+  for (const [album, official] of [['lYBUbBu4W08', 'dQw4w9WgXcQ'], ['tYvFa2ARD24', 'OPf0YbXqDm0']]) {
+    opened.length = 0;
+    const result = await handler({ method: 'GET', headers: { range: 'bytes=0-2' },
+      url: `/api/stream?id=${album}&itag=140&audio=1` });
+    assert.equal(result.status, 206);
+    assert.deepEqual(opened, [album, official]);
+  }
 } finally {
   if (savedRelays === undefined) delete process.env.INVIDIOUS_INSTANCES;
   else process.env.INVIDIOUS_INSTANCES = savedRelays;
